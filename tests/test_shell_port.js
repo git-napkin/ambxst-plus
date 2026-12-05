@@ -13,6 +13,17 @@ assert.deepEqual(
     JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, scale: 1.25, transform: 1 }))),
     { width: 1152, height: 2048 }
 );
+// The additive axctl dimensions are the unrotated logical dimensions. Applying
+// the same transform gives the identical result, including its nonpositive
+// scale fallback where axctl reports physical dimensions as logical values.
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, logicalWidth: 2048, logicalHeight: 1152, scale: 1.25, transform: 1 }))),
+    { width: 1152, height: 2048 }
+);
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, logicalWidth: 2560, logicalHeight: 1440, scale: 0, transform: 1 }))),
+    { width: 1440, height: 2560 }
+);
 
 // A selected output wins over coordinate-based matching, and its selector
 // origin is the crop origin even when another monitor lies to its left.
