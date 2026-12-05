@@ -856,7 +856,7 @@ Singleton {
         const fmon = AxctlService.focusedMonitor;
         const parts = [];
         if (win) {
-            const mon = monitors.find(m => m.id === win.monitor);
+            const mon = monitors.find(m => String(m.id ?? "") === String(win.monitor ?? ""));
             if (mon && fmon && String(mon.id) !== String(fmon.id))
                 parts.push("dispatch focusmonitor " + mon.id);
             const wsName = win.workspace && win.workspace.name ? String(win.workspace.name) : "";

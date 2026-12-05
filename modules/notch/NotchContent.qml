@@ -36,7 +36,7 @@ Item {
 
     // Monitor reference and refrence to toplevels on monitor
     readonly property var compositorMonitor: AxctlService.monitorFor(screen)
-    readonly property var toplevels: (!compositorMonitor || !compositorMonitor.activeWorkspace || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === compositorMonitor.activeWorkspace.id)
+    readonly property var toplevels: (!compositorMonitor || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === (compositorMonitor.visibleWorkspace || compositorMonitor.activeWorkspace)?.id && String(c.monitor ?? "") === String(compositorMonitor.id ?? ""))
 
     // Check if there are any windows on the current monitor and workspace
     readonly property bool hasWindows: toplevels.length > 0
@@ -68,18 +68,8 @@ Item {
         return false;
     }
 
-    // Fullscreen detection - use parent panel's robust detection, fallback to ToplevelManager
-    readonly property bool activeWindowFullscreen: {
-        // Prefer the parent UnifiedShellPanel's hasFullscreenWindow (checks both ToplevelManager + CompositorData)
-        if (barPanelRef && typeof barPanelRef.hasFullscreenWindow !== 'undefined') {
-            return barPanelRef.hasFullscreenWindow;
-        }
-        // Fallback: use ToplevelManager (native Wayland) like the bar does
-        const toplevel = ToplevelManager.activeToplevel;
-        if (!toplevel || !toplevel.activated)
-            return false;
-        return toplevel.fullscreen === true;
-    }
+    // Fullscreen detection is scoped to this monitor and visible workspace.
+    readonly property bool activeWindowFullscreen: CompositorData.monitorHasFullscreen(compositorMonitor)
 
     // Should auto-hide logic:
     // 1. If notch and bar are on different sides: hide if keepHidden is ON, OR if windows/fullscreen are present

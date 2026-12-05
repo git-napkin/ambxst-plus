@@ -4,7 +4,9 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.modules.globals
+import qs.modules.services
 import qs.config
+import "MonitorGeometry.js" as MonitorGeometry
 
 QtObject {
     id: root
@@ -129,6 +131,8 @@ QtObject {
                         width: m.width,
                         height: m.height,
                         scale: m.scale,
+                        logicalWidth: Number(m.logical_width) || m.width / MonitorGeometry.scaleFactor(m.scale),
+                        logicalHeight: Number(m.logical_height) || m.height / MonitorGeometry.scaleFactor(m.scale),
                         refresh_rate: m.refresh_rate,
                         focused: m.is_focused,
                         x: m.metadata ? m.metadata.x : 0,
@@ -265,7 +269,10 @@ QtObject {
                  y: s.y,
                  width: s.width * s.scale, // approx physical width
                  height: s.height * s.scale, // approx physical height
-                 scale: s.scale
+                 logicalWidth: s.width,
+                 logicalHeight: s.height,
+                 scale: s.scale,
+                 transform: AxctlService.monitorFor(s)?.transform ?? 0
              });
         }
         root.monitors = mappedMonitors;
@@ -315,7 +322,7 @@ QtObject {
 
     // Modified processRegion to handle per-monitor cropping
     // It finds the monitor for the given coords, loads THAT monitor's freeze file, and crops.
-    function processRegion(x, y, w, h) {
+    function processRegion(x, y, w, h, outputName = "", originX = null, originY = null) {
         if (root.captureMode === "ocr" || root.captureMode === "qr") {
             root.finalPath = "/tmp/ambxst+_" + root.captureMode + ".png";
         } else if (root.captureMode === "lens") {
@@ -335,22 +342,8 @@ QtObject {
             // Or the top-left? Top-left is safer.
             // Note: monitor.x and monitor.y are logical position
             // monitor.width is PHYSICAL width. logical width = width / scale
-            m = root.monitors.find(mon => {
-                var logicalW = mon.width / mon.scale;
-                var logicalH = mon.height / mon.scale;
-
-				// When monitors are rotated, we use the height for width and vice versa
-				// 1 = 90 deg, 3 = 270 deg, 5 = 90 deg mirrored, 7 = 270 deg mirrored
-				// source: https://wiki.hypr.land/Configuring/Monitors/#rotating
-				// this way we select the correct monitor
-				if(mon.transform === 1 || mon.transform === 3 || mon.transform === 5 || mon.transform === 7) {
-					var logicalW  = mon.height / mon.scale;
-					var logicalH  = mon.width / mon.scale;
-				}
-
-                return x >= mon.x && x < (mon.x + logicalW) &&
-                       y >= mon.y && y < (mon.y + logicalH);
-            });
+            m = outputName ? root.monitors.find(mon => mon.name === outputName) : null;
+            if (!m) m = MonitorGeometry.monitorForRegion(root.monitors, x, y, outputName);
         }
         
         if (!m) {
@@ -361,18 +354,21 @@ QtObject {
         }
         
         // Calculate coordinates relative to that monitor
-        var localX = x - m.x;
-        var localY = y - m.y;
+        // The selector overlay and screenshot output are both monitor-local.
+        // Use the selector's origin when provided, avoiding coordinate drift
+        // from compositor metadata that differs by fractional scale/rotation.
+        var crop = MonitorGeometry.cropRect(x, y, w, h, m, originX, originY);
         
         // Convert to physical coordinates for cropping the PHYSICAL grim output for THIS monitor
         // Grim output for a single monitor is just size WxH (physical).
-        var physX = Math.round(localX * m.scale);
-        var physY = Math.round(localY * m.scale);
-        var physW = Math.round(w * m.scale);
-        var physH = Math.round(h * m.scale);
+        var physX = crop.x;
+        var physY = crop.y;
+        var physW = crop.width;
+        var physH = crop.height;
         
         console.log(`Screenshot: Cropping on monitor ${m.name} (Scale ${m.scale})`);
-        console.log(`Screenshot: Logical Local: ${localX},${localY} ${w}x${h} -> Physical: ${physX},${physY} ${physW}x${physH}`);
+        const captureScale = MonitorGeometry.scaleFactor(m.scale);
+        console.log(`Screenshot: Logical Local: ${physX / captureScale},${physY / captureScale} ${w}x${h} -> Physical: ${physX},${physY} ${physW}x${physH}`);
         
         var srcPath = root.tempPathBase + "_" + m.name + ".png";
         

@@ -81,7 +81,7 @@ Item {
         let bestFocus = Infinity;
         for (let i = 0; i < clients.length; i++) {
             const c = clients[i];
-            if (c.monitor !== mon.id || c.hidden)
+            if (String(c.monitor ?? "") !== String(mon.id ?? "") || c.hidden)
                 continue;
             if (wsId >= 0 && (!c.workspace || c.workspace.id !== wsId))
                 continue;

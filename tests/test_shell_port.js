@@ -1,0 +1,74 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const helperPath = new URL("../modules/services/MonitorGeometry.js", `file://${__filename}`);
+const source = fs.readFileSync(helperPath, "utf8").replace(/^\.pragma library\s*/, "");
+const api = {};
+vm.runInNewContext(source, api);
+
+// A 2560x1440 output at 1.25 scale rotated 90 degrees has a logical
+// 1152x2048 workspace. The fallback works without the additive axctl fields.
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, scale: 1.25, transform: 1 }))),
+    { width: 1152, height: 2048 }
+);
+// The additive axctl dimensions are the unrotated logical dimensions. Applying
+// the same transform gives the identical result, including its nonpositive
+// scale fallback where axctl reports physical dimensions as logical values.
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, logicalWidth: 2048, logicalHeight: 1152, scale: 1.25, transform: 1 }))),
+    { width: 1152, height: 2048 }
+);
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, logicalWidth: 2560, logicalHeight: 1440, scale: 0, transform: 1 }))),
+    { width: 1440, height: 2560 }
+);
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, scale: -1, transform: 1 }))),
+    { width: 1440, height: 2560 }
+);
+
+// The axctl contract selects the visible special workspace when open. Preserve
+// its name/address identity rather than collapsing all special workspaces to 0.
+const activeWorkspace = api.workspaceReference("2");
+const visibleSpecial = api.workspaceReference("special:music");
+const otherSpecial = api.workspaceReference("special:notes");
+assert.equal(activeWorkspace.id, 2);
+assert.equal(visibleSpecial.id, 0);
+assert.equal(api.workspaceMatches(api.workspaceReference("special:music"), visibleSpecial), true);
+assert.equal(api.workspaceMatches(otherSpecial, visibleSpecial), false);
+assert.equal(api.workspaceMatches(activeWorkspace, api.workspaceReference("2")), true);
+const workspace57 = api.workspaceReference({ id: 0, name: "", address: "0xworkspace-a" });
+assert.equal(api.workspaceMatches({ id: 0, address: "0xworkspace-a" }, workspace57), true);
+assert.equal(api.workspaceMatches({ id: 0, address: "0xworkspace-b" }, workspace57), false);
+assert.equal(api.workspaceMatches({ id: 3, address: "0xworkspace-a" }, { id: 3, address: "0xworkspace-b" }), false);
+
+// A selected output wins over coordinate-based matching, and its selector
+// origin is the crop origin even when another monitor lies to its left.
+const monitors = [
+    { id: "left", name: "DP-1", x: -1152, y: 0, width: 2304, height: 1800, scale: 2 },
+    { id: "right", name: "HDMI-A-1", x: 0, y: 0, width: 2560, height: 1440, scale: 1.25, transform: 1 }
+];
+assert.equal(api.monitorForRegion(monitors, 120, 90, "HDMI-A-1").id, "right");
+assert.equal(api.monitorForRegion(monitors, -400, 250, "").id, "left");
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.cropRect(120, 90, 101, 51, monitors[1], 100, 50))),
+    { x: 25, y: 50, width: 126, height: 64 }
+);
+
+// Two same-app windows resolve by compositor address first and exact title
+// second; ambiguous title-only candidates fail closed instead of showing the
+// wrong window's preview.
+const wa = { appId: "org.example.Editor", title: "alpha" };
+const wb = { appId: "org.example.Editor", title: "beta" };
+const wayland = { alpha: { token: "alpha-preview" }, beta: { token: "beta-preview" } };
+const hypr = [
+    { address: "0xA", wayland: wayland.alpha },
+    { address: "0xB", wayland: wayland.beta }
+];
+assert.equal(api.toplevelForWindow({ address: "0xb", class: "org.example.Editor", title: "alpha" }, hypr, [wa, wb]).token, "beta-preview");
+assert.equal(api.toplevelForWindow({ class: "ORG.EXAMPLE.EDITOR", title: "beta" }, [], [wa, wb]), wb);
+assert.equal(api.toplevelForWindow({ class: "org.example.Editor", title: "same" }, [], [{ appId: "org.example.Editor", title: "same" }, { appId: "org.example.Editor", title: "same" }]), null);
+
+console.log("shell upstream-port synthetic fixtures passed");
