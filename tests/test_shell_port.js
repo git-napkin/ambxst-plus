@@ -24,6 +24,10 @@ assert.deepEqual(
     JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, logicalWidth: 2560, logicalHeight: 1440, scale: 0, transform: 1 }))),
     { width: 1440, height: 2560 }
 );
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, scale: -1, transform: 1 }))),
+    { width: 1440, height: 2560 }
+);
 
 // A selected output wins over coordinate-based matching, and its selector
 // origin is the crop origin even when another monitor lies to its left.

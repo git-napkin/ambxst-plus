@@ -1,7 +1,12 @@
 .pragma library
 
+function scaleFactor(value) {
+    const scale = Number(value);
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
 function logicalSize(monitor, screen) {
-    const scale = Number(monitor?.scale) || 1;
+    const scale = scaleFactor(monitor?.scale);
     const width = Number(monitor?.logicalWidth) || (Number(monitor?.width ?? screen?.width) || 1920) / scale;
     const height = Number(monitor?.logicalHeight) || (Number(monitor?.height ?? screen?.height) || 1080) / scale;
     const rotated = Number(monitor?.transform || 0) % 2 === 1;
@@ -21,7 +26,7 @@ function monitorForRegion(monitors, x, y, outputName) {
 }
 
 function cropRect(x, y, width, height, monitor, originX, originY) {
-    const scale = Number(monitor?.scale) || 1;
+    const scale = scaleFactor(monitor?.scale);
     const localX = x - (originX !== null && originX !== undefined ? originX : monitor.x);
     const localY = y - (originY !== null && originY !== undefined ? originY : monitor.y);
     return {

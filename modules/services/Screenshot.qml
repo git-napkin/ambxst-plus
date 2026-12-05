@@ -131,8 +131,8 @@ QtObject {
                         width: m.width,
                         height: m.height,
                         scale: m.scale,
-                        logicalWidth: Number(m.logical_width) || m.width / (m.scale || 1),
-                        logicalHeight: Number(m.logical_height) || m.height / (m.scale || 1),
+                        logicalWidth: Number(m.logical_width) || m.width / MonitorGeometry.scaleFactor(m.scale),
+                        logicalHeight: Number(m.logical_height) || m.height / MonitorGeometry.scaleFactor(m.scale),
                         refresh_rate: m.refresh_rate,
                         focused: m.is_focused,
                         x: m.metadata ? m.metadata.x : 0,
@@ -367,7 +367,8 @@ QtObject {
         var physH = crop.height;
         
         console.log(`Screenshot: Cropping on monitor ${m.name} (Scale ${m.scale})`);
-        console.log(`Screenshot: Logical Local: ${physX / m.scale},${physY / m.scale} ${w}x${h} -> Physical: ${physX},${physY} ${physW}x${physH}`);
+        const captureScale = MonitorGeometry.scaleFactor(m.scale);
+        console.log(`Screenshot: Logical Local: ${physX / captureScale},${physY / captureScale} ${w}x${h} -> Physical: ${physX},${physY} ${physW}x${physH}`);
         
         var srcPath = root.tempPathBase + "_" + m.name + ".png";
         
