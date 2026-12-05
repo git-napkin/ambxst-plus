@@ -30,10 +30,10 @@ function workspaceReference(value) {
 function workspaceMatches(leftValue, rightValue) {
     const left = workspaceReference(leftValue);
     const right = workspaceReference(rightValue);
-    if (left.id > 0 && right.id > 0)
-        return left.id === right.id;
     if (left.address && right.address)
         return left.address === right.address;
+    if (left.id > 0 && right.id > 0)
+        return left.id === right.id;
     return left.identity.length > 0 && left.identity === right.identity;
 }
 

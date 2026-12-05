@@ -42,6 +42,7 @@ assert.equal(api.workspaceMatches(activeWorkspace, api.workspaceReference("2")),
 const workspace57 = api.workspaceReference({ id: 0, name: "", address: "0xworkspace-a" });
 assert.equal(api.workspaceMatches({ id: 0, address: "0xworkspace-a" }, workspace57), true);
 assert.equal(api.workspaceMatches({ id: 0, address: "0xworkspace-b" }, workspace57), false);
+assert.equal(api.workspaceMatches({ id: 3, address: "0xworkspace-a" }, { id: 3, address: "0xworkspace-b" }), false);
 
 // A selected output wins over coordinate-based matching, and its selector
 // origin is the crop origin even when another monitor lies to its left.
