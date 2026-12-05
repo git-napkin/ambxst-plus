@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.modules.services
+import "../../services/MonitorGeometry.js" as MonitorGeometry
 
 Singleton {
     id: root
@@ -29,7 +30,7 @@ Singleton {
         const wins = root.windowList;
         for (let i = 0; i < wins.length; i++) {
             const win = wins[i];
-            if (String(win.monitor ?? "") === String(mon.id ?? "") && win.fullscreen && win.workspace && win.workspace.id === ws.id)
+            if (String(win.monitor ?? "") === String(mon.id ?? "") && win.fullscreen && win.workspace && MonitorGeometry.workspaceMatches(win.workspace, ws))
                 return true;
         }
         return false;

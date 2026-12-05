@@ -5,6 +5,38 @@ function scaleFactor(value) {
     return Number.isFinite(scale) && scale > 0 ? scale : 1;
 }
 
+function workspaceReference(value) {
+    if (value && typeof value === "object") {
+        const id = parseInt(value.id, 10);
+        const name = String(value.name ?? "");
+        const address = String(value.address ?? "");
+        return {
+            id: Number.isFinite(id) && id > 0 ? id : 0,
+            name,
+            address,
+            identity: address || name || String(value.id ?? "")
+        };
+    }
+    const identity = String(value ?? "");
+    const id = parseInt(identity, 10);
+    return {
+        id: Number.isFinite(id) && id > 0 ? id : 0,
+        name: identity,
+        address: "",
+        identity
+    };
+}
+
+function workspaceMatches(leftValue, rightValue) {
+    const left = workspaceReference(leftValue);
+    const right = workspaceReference(rightValue);
+    if (left.id > 0 && right.id > 0)
+        return left.id === right.id;
+    if (left.address && right.address)
+        return left.address === right.address;
+    return left.identity.length > 0 && left.identity === right.identity;
+}
+
 function logicalSize(monitor, screen) {
     const scale = scaleFactor(monitor?.scale);
     const width = Number(monitor?.logicalWidth) || (Number(monitor?.width ?? screen?.width) || 1920) / scale;

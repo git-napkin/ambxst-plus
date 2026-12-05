@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import qs.config
 import "../../config/KeybindActions.js" as KeybindActions
+import "MonitorGeometry.js" as MonitorGeometry
 
 Singleton {
     id: root
@@ -509,7 +510,7 @@ Singleton {
                     address: win.id,
                     class: win.app_id,
                     title: win.title,
-                    workspace: { id: root.parseWorkspaceId(win.workspace_id), name: win.workspace_id },
+                    workspace: MonitorGeometry.workspaceReference(win.workspace_id),
                     monitor: win.metadata ? win.metadata.monitor_id : 0,
                     floating: win.is_floating,
                     fullscreen: win.is_fullscreen,
@@ -566,8 +567,8 @@ Singleton {
                 x: mon.metadata ? (mon.metadata.x || 0) : 0,
                 y: mon.metadata ? (mon.metadata.y || 0) : 0,
                 scale: mon.scale,
-                activeWorkspace: { id: root.parseWorkspaceId(mon.metadata ? mon.metadata.active_workspace : 0), name: mon.metadata ? mon.metadata.active_workspace : "" },
-                visibleWorkspace: { id: root.parseWorkspaceId(mon.metadata ? (mon.metadata.visible_workspace !== undefined ? mon.metadata.visible_workspace : mon.metadata.active_workspace) : 0) }
+                activeWorkspace: MonitorGeometry.workspaceReference(mon.metadata ? mon.metadata.active_workspace : 0),
+                visibleWorkspace: MonitorGeometry.workspaceReference(mon.metadata ? (mon.metadata.visible_workspace !== undefined ? mon.metadata.visible_workspace : mon.metadata.active_workspace) : 0)
             }));
             root.monitors.values = mappedMonitors;
             let focused = mappedMonitors.find(m => m.focused) || null;

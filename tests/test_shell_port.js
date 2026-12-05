@@ -29,6 +29,20 @@ assert.deepEqual(
     { width: 1440, height: 2560 }
 );
 
+// The axctl contract selects the visible special workspace when open. Preserve
+// its name/address identity rather than collapsing all special workspaces to 0.
+const activeWorkspace = api.workspaceReference("2");
+const visibleSpecial = api.workspaceReference("special:music");
+const otherSpecial = api.workspaceReference("special:notes");
+assert.equal(activeWorkspace.id, 2);
+assert.equal(visibleSpecial.id, 0);
+assert.equal(api.workspaceMatches(api.workspaceReference("special:music"), visibleSpecial), true);
+assert.equal(api.workspaceMatches(otherSpecial, visibleSpecial), false);
+assert.equal(api.workspaceMatches(activeWorkspace, api.workspaceReference("2")), true);
+const workspace57 = api.workspaceReference({ id: 0, name: "", address: "0xworkspace-a" });
+assert.equal(api.workspaceMatches({ id: 0, address: "0xworkspace-a" }, workspace57), true);
+assert.equal(api.workspaceMatches({ id: 0, address: "0xworkspace-b" }, workspace57), false);
+
 // A selected output wins over coordinate-based matching, and its selector
 // origin is the crop origin even when another monitor lies to its left.
 const monitors = [
