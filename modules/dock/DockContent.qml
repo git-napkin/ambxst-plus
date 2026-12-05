@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs.modules.theme
 import qs.modules.services
+import qs.modules.bar.workspaces
 import qs.modules.components
 import qs.modules.corners
 import qs.modules.globals
@@ -81,23 +82,13 @@ Item {
 
     // Monitor reference and refrence to toplevels on monitor
     readonly property var compositorMonitor: AxctlService.monitorFor(screen)
-    readonly property var toplevels: (!compositorMonitor || !compositorMonitor.activeWorkspace || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === compositorMonitor.activeWorkspace.id)
+    readonly property var toplevels: (!compositorMonitor || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === (compositorMonitor.visibleWorkspace || compositorMonitor.activeWorkspace)?.id && String(c.monitor ?? "") === String(compositorMonitor.id ?? ""))
 
     // Check if there are any windows on the current monitor and workspace
     readonly property bool hasWindows: toplevels.length > 0
 
     // Fullscreen detection
-    readonly property bool activeWindowFullscreen: {
-        if (!compositorMonitor || !toplevels) return false;
-
-        // Check all toplevels on active workspace
-        for (var i = 0; i < toplevels.length; i++) {
-            if (toplevels[i].fullscreen == true) {
-               return true;
-            }
-        }
-        return false;
-    }
+    readonly property bool activeWindowFullscreen: CompositorData.monitorHasFullscreen(compositorMonitor)
 
     // Reveal logic
     property bool reveal: {

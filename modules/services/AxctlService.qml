@@ -419,7 +419,7 @@ Singleton {
         // client staying focused while the active workspace changes is a user
         // switch (or an empty workspace), not an activation.
         if (focused && focused.is_focused && (focused.workspace?.id ?? 0) > 0) {
-            const fmon = monitors.find(m => m.id === focused.monitor);
+            const fmon = monitors.find(m => String(m.id ?? "") === String(focused.monitor ?? ""));
             if (fmon && fmon.activeWorkspace && fmon.activeWorkspace.id !== focused.workspace.id) {
                 if (focusedAddr && focusedAddr !== root._lastFocusedAddress) {
                     root.followTo(focused.address, focused.workspace.id, focused.monitor, false);
@@ -441,7 +441,7 @@ Singleton {
         const urgent = (root.clients.values || []).find(w => w.urgent && (w.workspace?.id ?? 0) > 0);
         if (!urgent)
             return;
-        const umon = monitors.find(m => m.id === urgent.monitor);
+        const umon = monitors.find(m => String(m.id ?? "") === String(urgent.monitor ?? ""));
         if (umon && umon.activeWorkspace && umon.activeWorkspace.id !== urgent.workspace.id) {
             root.followTo(urgent.address, urgent.workspace.id, urgent.monitor, true);
         }
@@ -462,8 +462,8 @@ Singleton {
 
         // axctl's workspace switch acts on the focused monitor, so a window on
         // another screen needs that monitor focused first.
-        const mon = (root.monitors.values || []).find(m => m.id === monitorId);
-        if (root.focusedMonitor && mon && mon.id !== root.focusedMonitor.id)
+        const mon = (root.monitors.values || []).find(m => String(m.id ?? "") === String(monitorId ?? ""));
+        if (root.focusedMonitor && mon && String(mon.id ?? "") !== String(root.focusedMonitor.id ?? ""))
             root.dispatch("focusmonitor " + mon.id);
         root.dispatch("workspace " + wsId);
         if (focusWindow)
@@ -510,7 +510,7 @@ Singleton {
                     class: win.app_id,
                     title: win.title,
                     workspace: { id: root.parseWorkspaceId(win.workspace_id), name: win.workspace_id },
-                    monitor: parseInt(win.metadata ? win.metadata.monitor_id : 0) || 0,
+                    monitor: win.metadata ? win.metadata.monitor_id : 0,
                     floating: win.is_floating,
                     fullscreen: win.is_fullscreen,
                     hidden: win.is_hidden,
@@ -554,16 +554,20 @@ Singleton {
         // --- Monitors ---
         if (state.monitors) {
             let mappedMonitors = state.monitors.map(mon => ({
-                id: parseInt(mon.id) || 0,
+                id: mon.id,
                 name: mon.name,
                 focused: mon.is_focused,
                 width: mon.width,
                 height: mon.height,
+                logicalWidth: Number(mon.logical_width) || 0,
+                logicalHeight: Number(mon.logical_height) || 0,
+                transform: Number(mon.metadata ? mon.metadata.transform : 0) || 0,
                 refreshRate: mon.refresh_rate,
                 x: mon.metadata ? (mon.metadata.x || 0) : 0,
                 y: mon.metadata ? (mon.metadata.y || 0) : 0,
                 scale: mon.scale,
-                activeWorkspace: { id: root.parseWorkspaceId(mon.metadata ? mon.metadata.active_workspace : 0), name: mon.metadata ? mon.metadata.active_workspace : "" }
+                activeWorkspace: { id: root.parseWorkspaceId(mon.metadata ? mon.metadata.active_workspace : 0), name: mon.metadata ? mon.metadata.active_workspace : "" },
+                visibleWorkspace: { id: root.parseWorkspaceId(mon.metadata ? (mon.metadata.visible_workspace !== undefined ? mon.metadata.visible_workspace : mon.metadata.active_workspace) : 0) }
             }));
             root.monitors.values = mappedMonitors;
             let focused = mappedMonitors.find(m => m.focused) || null;

@@ -1,0 +1,56 @@
+.pragma library
+
+function logicalSize(monitor, screen) {
+    const scale = Number(monitor?.scale) || 1;
+    const width = Number(monitor?.logicalWidth) || (Number(monitor?.width ?? screen?.width) || 1920) / scale;
+    const height = Number(monitor?.logicalHeight) || (Number(monitor?.height ?? screen?.height) || 1080) / scale;
+    const rotated = Number(monitor?.transform || 0) % 2 === 1;
+    return rotated ? { width: height, height: width } : { width, height };
+}
+
+function monitorForRegion(monitors, x, y, outputName) {
+    if (outputName) {
+        const named = monitors.find(monitor => monitor.name === outputName);
+        if (named)
+            return named;
+    }
+    return monitors.find(monitor => {
+        const size = logicalSize(monitor);
+        return x >= monitor.x && x < monitor.x + size.width && y >= monitor.y && y < monitor.y + size.height;
+    }) || null;
+}
+
+function cropRect(x, y, width, height, monitor, originX, originY) {
+    const scale = Number(monitor?.scale) || 1;
+    const localX = x - (originX !== null && originX !== undefined ? originX : monitor.x);
+    const localY = y - (originY !== null && originY !== undefined ? originY : monitor.y);
+    return {
+        x: Math.round(localX * scale),
+        y: Math.round(localY * scale),
+        width: Math.round(width * scale),
+        height: Math.round(height * scale)
+    };
+}
+
+function toplevelForWindow(windowData, hyprlandWindows, waylandToplevels) {
+    const address = String(windowData?.address ?? "").toLowerCase();
+    if (address.length > 0) {
+        const hyprlandWindow = hyprlandWindows.find(window => String(window.address ?? "").toLowerCase() === address);
+        if (hyprlandWindow?.wayland)
+            return hyprlandWindow.wayland;
+    }
+
+    const appId = String(windowData?.class ?? "").toLowerCase();
+    const title = String(windowData?.title ?? "");
+    const appMatches = appId.length > 0
+        ? waylandToplevels.filter(window => String(window.appId ?? "").toLowerCase() === appId)
+        : [];
+    const appTitleMatches = title.length > 0 ? appMatches.filter(window => window.title === title) : [];
+    if (appTitleMatches.length === 1)
+        return appTitleMatches[0];
+    if (appMatches.length === 1)
+        return appMatches[0];
+
+    const titleMatches = title.length > 0 ? waylandToplevels.filter(window => window.title === title) : [];
+    return titleMatches.length === 1 ? titleMatches[0] : null;
+}

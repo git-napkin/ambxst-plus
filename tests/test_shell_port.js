@@ -1,0 +1,44 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const helperPath = new URL("../modules/services/MonitorGeometry.js", `file://${__filename}`);
+const source = fs.readFileSync(helperPath, "utf8").replace(/^\.pragma library\s*/, "");
+const api = {};
+vm.runInNewContext(source, api);
+
+// A 2560x1440 output at 1.25 scale rotated 90 degrees has a logical
+// 1152x2048 workspace. The fallback works without the additive axctl fields.
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize({ width: 2560, height: 1440, scale: 1.25, transform: 1 }))),
+    { width: 1152, height: 2048 }
+);
+
+// A selected output wins over coordinate-based matching, and its selector
+// origin is the crop origin even when another monitor lies to its left.
+const monitors = [
+    { id: "left", name: "DP-1", x: -1152, y: 0, width: 2304, height: 1800, scale: 2 },
+    { id: "right", name: "HDMI-A-1", x: 0, y: 0, width: 2560, height: 1440, scale: 1.25, transform: 1 }
+];
+assert.equal(api.monitorForRegion(monitors, 120, 90, "HDMI-A-1").id, "right");
+assert.equal(api.monitorForRegion(monitors, -400, 250, "").id, "left");
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.cropRect(120, 90, 101, 51, monitors[1], 100, 50))),
+    { x: 25, y: 50, width: 126, height: 64 }
+);
+
+// Two same-app windows resolve by compositor address first and exact title
+// second; ambiguous title-only candidates fail closed instead of showing the
+// wrong window's preview.
+const wa = { appId: "org.example.Editor", title: "alpha" };
+const wb = { appId: "org.example.Editor", title: "beta" };
+const wayland = { alpha: { token: "alpha-preview" }, beta: { token: "beta-preview" } };
+const hypr = [
+    { address: "0xA", wayland: wayland.alpha },
+    { address: "0xB", wayland: wayland.beta }
+];
+assert.equal(api.toplevelForWindow({ address: "0xb", class: "org.example.Editor", title: "alpha" }, hypr, [wa, wb]).token, "beta-preview");
+assert.equal(api.toplevelForWindow({ class: "ORG.EXAMPLE.EDITOR", title: "beta" }, [], [wa, wb]), wb);
+assert.equal(api.toplevelForWindow({ class: "org.example.Editor", title: "same" }, [], [{ appId: "org.example.Editor", title: "same" }, { appId: "org.example.Editor", title: "same" }]), null);
+
+console.log("shell upstream-port synthetic fixtures passed");

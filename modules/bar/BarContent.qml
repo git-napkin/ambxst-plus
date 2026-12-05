@@ -38,15 +38,10 @@ Item {
 
     // Monitor reference and reference to toplevels on monitor
     readonly property var compositorMonitor: AxctlService.monitorFor(screen)
-    readonly property var toplevels: (!compositorMonitor || !compositorMonitor.activeWorkspace || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === compositorMonitor.activeWorkspace.id)
+    readonly property var toplevels: (!compositorMonitor || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === (compositorMonitor.visibleWorkspace || compositorMonitor.activeWorkspace)?.id && String(c.monitor ?? "") === String(compositorMonitor.id ?? ""))
 
-    // Fullscreen detection - use ToplevelManager (native Wayland) for reliable detection
-    readonly property bool activeWindowFullscreen: {
-        const toplevel = ToplevelManager.activeToplevel;
-        if (!toplevel || !toplevel.activated)
-            return false;
-        return toplevel.fullscreen === true;
-    }
+    // Fullscreen detection is scoped to the monitor and its visible workspace.
+    readonly property bool activeWindowFullscreen: CompositorData.monitorHasFullscreen(compositorMonitor)
 
 
     // Whether auto-hide should be active (not pinned, or fullscreen forces it)
