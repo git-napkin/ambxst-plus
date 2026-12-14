@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import resource
 import select
+import socket
 import stat
 import struct
 import subprocess
@@ -43,6 +44,9 @@ class Desktop:
         display = os.environ["WAYLAND_DISPLAY"]
         require(re.fullmatch(r"wayland-[0-9]+", display))
         self.socket = Path(os.environ["XDG_RUNTIME_DIR"]) / display
+        signature = os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+        require(re.fullmatch(r"[A-Za-z0-9_-]{1,160}", signature))
+        self.control = self.socket.parent / "hypr" / signature / ".socket.sock"
         self.identity = self.socket_id()
         self.pid = pid
         self.poll = select.poll()
@@ -55,7 +59,15 @@ class Desktop:
     def socket_id(self):
         info = self.socket.lstat()
         require(stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid())
-        return info.st_dev, info.st_ino
+        peers = []
+        for path in (self.socket, self.control):
+            with socket.socket(socket.AF_UNIX) as connection:
+                connection.settimeout(1)
+                connection.connect(str(path))
+                creds = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                peers.append(struct.unpack("3i", creds))
+        require(peers[0] == peers[1] and peers[0][1] == os.getuid())
+        return info.st_dev, info.st_ino, peers[0]
 
     def snapshot(self):
         require(self.socket_id() == self.identity and not self.poll.poll(0))

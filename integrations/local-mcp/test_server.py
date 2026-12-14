@@ -58,9 +58,16 @@ class Protocol(unittest.TestCase):
     def test_changed_or_ambiguous_output(self):
         output = {"name": "DP-1", "id": 3, "width": 1920, "height": 1080,
                   "x": -720, "y": 0, "scale": 1.5, "transform": 1}
-        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as sock:
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as sock, \
+                socket.socket(socket.AF_UNIX) as control:
             sock.bind(str(Path(directory) / "wayland-0"))
-            with patch.dict(server.os.environ, XDG_RUNTIME_DIR=directory, WAYLAND_DISPLAY="wayland-0"), \
+            sock.listen(16)
+            instance = Path(directory) / "hypr" / "test"
+            instance.mkdir(parents=True)
+            control.bind(str(instance / ".socket.sock"))
+            control.listen(16)
+            with patch.dict(server.os.environ, XDG_RUNTIME_DIR=directory, WAYLAND_DISPLAY="wayland-0",
+                            HYPRLAND_INSTANCE_SIGNATURE="test"), \
                     patch.object(server, "run") as run:
                 run.return_value = json.dumps([output]).encode()
                 desktop = server.Desktop("DP-1", None)
