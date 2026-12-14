@@ -1,5 +1,7 @@
 # Computer-use audit: is this the best way to do it?
 
+> Historical audit. The direct Anthropic, Gemini, and Ollama integrations and the optional Jev service described below have since been retired. Chat and computer-use selections from older versions require a one-time selection in the model picker. OpenAI-compatible endpoints remain available.
+
 **Verdict: not competitive with Codex-class computer use.** The shape is right
 (hybrid accessibility + screenshot pixels, session grant, tree-first observe).
 The loop, observation, Linux a11y coverage, and input backends are not.
