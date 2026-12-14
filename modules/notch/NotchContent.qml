@@ -36,7 +36,7 @@ Item {
 
     // Monitor reference and refrence to toplevels on monitor
     readonly property var compositorMonitor: AxctlService.monitorFor(screen)
-    readonly property var toplevels: (!compositorMonitor || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === (compositorMonitor.visibleWorkspace || compositorMonitor.activeWorkspace)?.id && String(c.monitor ?? "") === String(compositorMonitor.id ?? ""))
+    readonly property var toplevels: CompositorData.visibleWindows(compositorMonitor)
 
     // Check if there are any windows on the current monitor and workspace
     readonly property bool hasWindows: toplevels.length > 0

@@ -38,7 +38,7 @@ Item {
 
     // Monitor reference and reference to toplevels on monitor
     readonly property var compositorMonitor: AxctlService.monitorFor(screen)
-    readonly property var toplevels: (!compositorMonitor || !AxctlService.clients.values) ? [] : AxctlService.clients.values.filter(c => c.workspace.id === (compositorMonitor.visibleWorkspace || compositorMonitor.activeWorkspace)?.id && String(c.monitor ?? "") === String(compositorMonitor.id ?? ""))
+    readonly property var toplevels: CompositorData.visibleWindows(compositorMonitor)
 
     // Fullscreen detection is scoped to the monitor and its visible workspace.
     readonly property bool activeWindowFullscreen: CompositorData.monitorHasFullscreen(compositorMonitor)

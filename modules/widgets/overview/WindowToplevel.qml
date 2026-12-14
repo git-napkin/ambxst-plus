@@ -1,3 +1,4 @@
+import QtQml
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import "../../services/MonitorGeometry.js" as MonitorGeometry

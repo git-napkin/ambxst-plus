@@ -57,6 +57,11 @@ assert.deepEqual(
     { x: 25, y: 50, width: 126, height: 64 }
 );
 
+assert.equal(api.monitorForRegion(monitors, 0, 0, "removed"), null);
+assert.equal(api.cropRect(-200, 10, 100, 100, monitors[1], 0, 0), null);
+assert.deepEqual(JSON.parse(JSON.stringify(api.cropRect(-10, -4, 30, 20, monitors[1], 0, 0))),
+    { x: 0, y: 0, width: 25, height: 20 });
+
 // Two same-app windows resolve by compositor address first and exact title
 // second; ambiguous title-only candidates fail closed instead of showing the
 // wrong window's preview.

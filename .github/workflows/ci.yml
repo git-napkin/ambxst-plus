@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, dev]
 
 jobs:
   nix-build:
@@ -40,6 +40,9 @@ jobs:
       - name: Install dependencies
         run: |
           pip install cryptography
+
+      - name: Run shell geometry fixtures
+        run: node tests/test_shell_port.js
 
       - name: Run tests
         run: |

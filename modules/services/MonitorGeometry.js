@@ -46,11 +46,8 @@ function logicalSize(monitor, screen) {
 }
 
 function monitorForRegion(monitors, x, y, outputName) {
-    if (outputName) {
-        const named = monitors.find(monitor => monitor.name === outputName);
-        if (named)
-            return named;
-    }
+    if (outputName)
+        return monitors.find(monitor => monitor.name === outputName) || null;
     return monitors.find(monitor => {
         const size = logicalSize(monitor);
         return x >= monitor.x && x < monitor.x + size.width && y >= monitor.y && y < monitor.y + size.height;
@@ -61,12 +58,14 @@ function cropRect(x, y, width, height, monitor, originX, originY) {
     const scale = scaleFactor(monitor?.scale);
     const localX = x - (originX !== null && originX !== undefined ? originX : monitor.x);
     const localY = y - (originY !== null && originY !== undefined ? originY : monitor.y);
-    return {
-        x: Math.round(localX * scale),
-        y: Math.round(localY * scale),
-        width: Math.round(width * scale),
-        height: Math.round(height * scale)
-    };
+    const size = logicalSize(monitor);
+    const left = Math.max(0, Math.round(localX * scale));
+    const top = Math.max(0, Math.round(localY * scale));
+    const right = Math.round(Math.min(size.width, localX + width) * scale);
+    const bottom = Math.round(Math.min(size.height, localY + height) * scale);
+    if (right <= left || bottom <= top)
+        return null;
+    return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 function toplevelForWindow(windowData, hyprlandWindows, waylandToplevels) {

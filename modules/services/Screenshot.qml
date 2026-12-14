@@ -3,8 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.modules.globals
 import qs.modules.services
+import qs.modules.globals
 import qs.config
 import "MonitorGeometry.js" as MonitorGeometry
 
@@ -86,7 +86,8 @@ QtObject {
         Process {
             property string monitorName: ""
             property string outputPath: ""
-            command: ["grim", "-o", monitorName, outputPath]
+            property real captureScale: 1
+            command: ["grim", "-s", String(captureScale), "-o", monitorName, outputPath]
             running: true
             onExited: (exitCode, exitStatus) => {
                 if (exitCode !== 0) root._freezeFailed = true;
@@ -138,9 +139,9 @@ QtObject {
                         x: m.metadata ? m.metadata.x : 0,
                         y: m.metadata ? m.metadata.y : 0,
                         transform: m.metadata ? m.metadata.transform : 0,
-                        activeWorkspace: m.metadata ? { id: m.metadata.active_workspace } : null
+                        activeWorkspace: m.metadata ? { id: m.metadata.visible_workspace ?? m.metadata.active_workspace } : null
                     }))
-                    root.monitors = normalized;
+                    // Freeze geometry belongs to the captured output snapshot.
                     var ids = []
                     for (var i = 0; i < normalized.length; i++) {
                         if (normalized[i].activeWorkspace) {
@@ -262,17 +263,15 @@ QtObject {
         var mappedMonitors = [];
         for (var i = 0; i < qsScreens.length; i++) {
              var s = qsScreens[i];
+             const monitor = AxctlService.monitorFor(s);
              mappedMonitors.push({
                  id: i, // Dummy ID
                  name: s.name,
-                 x: s.x,
-                 y: s.y,
-                 width: s.width * s.scale, // approx physical width
-                 height: s.height * s.scale, // approx physical height
+                 x: monitor?.x ?? s.x,
+                 y: monitor?.y ?? s.y,
                  logicalWidth: s.width,
                  logicalHeight: s.height,
-                 scale: s.scale,
-                 transform: AxctlService.monitorFor(s)?.transform ?? 0
+                 scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)
              });
         }
         root.monitors = mappedMonitors;
@@ -304,6 +303,7 @@ QtObject {
             root._pendingFreezes++;
             grimProcComp.createObject(root, {
                 monitorName: m.name,
+                captureScale: m.scale,
                 outputPath: path
             });
         }
@@ -336,23 +336,12 @@ QtObject {
         }
         
         // Find monitor for these global logical coordinates
-        var m = null;
-        if (root.monitors.length > 0) {
-            // Check which monitor contains the center of the region?
-            // Or the top-left? Top-left is safer.
-            // Note: monitor.x and monitor.y are logical position
-            // monitor.width is PHYSICAL width. logical width = width / scale
-            m = outputName ? root.monitors.find(mon => mon.name === outputName) : null;
-            if (!m) m = MonitorGeometry.monitorForRegion(root.monitors, x, y, outputName);
-        }
-        
+        const m = MonitorGeometry.monitorForRegion(root.monitors, x, y, outputName);
         if (!m) {
-            console.warn("Screenshot: Could not find monitor for region " + x + "," + y);
-            // Fallback? Try to use first monitor?
-            if (root.monitors.length > 0) m = root.monitors[0];
-            else return; 
+            root.errorOccurred("Selected output is unavailable");
+            return;
         }
-        
+
         // Calculate coordinates relative to that monitor
         // The selector overlay and screenshot output are both monitor-local.
         // Use the selector's origin when provided, avoiding coordinate drift
@@ -361,6 +350,10 @@ QtObject {
         
         // Convert to physical coordinates for cropping the PHYSICAL grim output for THIS monitor
         // Grim output for a single monitor is just size WxH (physical).
+        if (!crop) {
+            root.errorOccurred("Selection is outside the captured output");
+            return;
+        }
         var physX = crop.x;
         var physY = crop.y;
         var physW = crop.width;
@@ -562,9 +555,9 @@ QtObject {
         if (opts.includeCursor !== false)
             cmd.push("-c");
         if (opts.fullScreen) {
-            cmd.push(root._silentRaw);
+            cmd.push("-s", "1", root._silentRaw);
         } else if (opts.monitor) {
-            cmd.push("-o", String(opts.monitor), root._silentRaw);
+            cmd.push("-s", String(MonitorGeometry.scaleFactor(opts.monitor_scale)), "-o", String(opts.monitor), root._silentRaw);
         } else {
             cmd.push(root._silentRaw);
         }

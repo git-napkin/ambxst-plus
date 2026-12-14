@@ -23,17 +23,16 @@ Singleton {
 
     // Only windows on the monitor's visible workspace affect monitor-local
     // shell behavior. A Hyprland special workspace can cover activeWorkspace.
-    function monitorHasFullscreen(mon) {
-        if (!mon || !mon.activeWorkspace)
-            return false;
+    function visibleWindows(mon) {
+        if (!mon)
+            return [];
         const ws = mon.visibleWorkspace || mon.activeWorkspace;
-        const wins = root.windowList;
-        for (let i = 0; i < wins.length; i++) {
-            const win = wins[i];
-            if (String(win.monitor ?? "") === String(mon.id ?? "") && win.fullscreen && win.workspace && MonitorGeometry.workspaceMatches(win.workspace, ws))
-                return true;
-        }
-        return false;
+        return root.windowList.filter(win => String(win.monitor) === String(mon.id)
+            && win.workspace && ws && MonitorGeometry.workspaceMatches(win.workspace, ws));
+    }
+
+    function monitorHasFullscreen(mon) {
+        return visibleWindows(mon).some(win => win.fullscreen);
     }
 
     function updateMaps() {
