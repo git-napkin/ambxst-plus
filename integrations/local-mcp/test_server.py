@@ -11,7 +11,8 @@ import server
 
 def exchange(instance, calls):
     requests = [
-        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
+         "capabilities": {}, "clientInfo": {"name": "fixture", "version": "1"}}},
         {"method": "notifications/initialized"},
         *calls,
     ]
@@ -42,7 +43,7 @@ class Protocol(unittest.TestCase):
             call("brightness", percent=40, output="other"), call("capture"),
             {k: v for k, v in call("brightness", percent=65).items() if k != "id"},
             call("brightness", percent=50)])
-        self.assertTrue(all("error" in r for r in responses[1:-1]))
+        self.assertTrue(all("error" in r or r["result"].get("isError") for r in responses[1:-1]))
         desktop.brightness.assert_called_once_with(50)
         desktop.capture.assert_not_called()
 
@@ -51,7 +52,7 @@ class Protocol(unittest.TestCase):
         desktop.capture.return_value = {"type": "image", "mimeType": "image/png", "data": "AA=="}
         responses = exchange(server.Server(desktop, capture=True), [
             call("brightness", percent=50), call("capture", x=-1), call("capture")])
-        self.assertTrue(all("error" in r for r in responses[1:-1]))
+        self.assertTrue(all("error" in r or r["result"].get("isError") for r in responses[1:-1]))
         desktop.capture.assert_called_once_with()
         self.assertEqual(responses[-1]["result"]["content"][0]["type"], "image")
 

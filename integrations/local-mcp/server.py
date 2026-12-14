@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 VERSION = Path(__file__).resolve().parents[2] / "version"
+SUPPORTED = ("2025-11-25", "2025-06-18")
 LIMIT = 4 * 1024 * 1024
 
 
@@ -126,8 +127,13 @@ class Server:
     def dispatch(self, method, params):
         if method == "initialize" and self.phase == "new":
             require(isinstance(params.get("protocolVersion"), str))
+            client = params.get("clientInfo")
+            require(isinstance(client, dict) and isinstance(client.get("name"), str)
+                    and isinstance(client.get("version"), str)
+                    and isinstance(params.get("capabilities"), dict))
+            version = params["protocolVersion"]
             self.phase = "initializing"
-            return {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
+            return {"protocolVersion": version if version in SUPPORTED else SUPPORTED[0], "capabilities": {"tools": {}},
                     "serverInfo": {"name": "ambxst-local", "version": "1"}}
         if method == "ping":
             return {}
@@ -139,14 +145,18 @@ class Server:
         name = params.get("name")
         args = params.get("arguments", {})
         require(isinstance(args, dict) and name in [t["name"] for t in self.tools])
-        if name == "brightness":
-            require(set(args) == {"percent"} and type(args["percent"]) is int
-                    and 10 <= args["percent"] <= 100)
-            result = self.desktop.brightness(args["percent"])
-        else:
-            require(not args)
-            result = (message(VERSION.read_text().strip()) if name == "version"
-                      else self.desktop.capture())
+        try:
+            if name == "brightness":
+                require(set(args) == {"percent"} and type(args["percent"]) is int
+                        and 10 <= args["percent"] <= 100)
+                result = self.desktop.brightness(args["percent"])
+            else:
+                require(not args)
+                result = (message(VERSION.read_text().strip()) if name == "version"
+                          else self.desktop.capture())
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, struct.error):
+            return {"content": [message("Tool arguments or enrolled session unavailable")],
+                    "isError": True}
         return {"content": [result]}
 
     def serve(self, source, dest):
@@ -156,17 +166,19 @@ class Server:
             ident = None
             code = -32700
             try:
-                request = json.loads(line)
+                request = json.loads(line, parse_constant=lambda _: require(False))
                 code = -32600
                 require(isinstance(request, dict) and request.get("jsonrpc") == "2.0")
-                method = request["method"]
+                if type(request.get("id")) in (str, int):
+                    ident = request["id"]
+                method = request.get("method")
                 require(isinstance(method, str))
                 if "id" not in request:
-                    if method == "notifications/initialized" and self.phase == "initializing":
+                    if (method == "notifications/initialized" and self.phase == "initializing"
+                            and isinstance(request.get("params", {}), dict)):
                         self.phase = "ready"
                     continue
-                ident = request["id"]
-                require(type(ident) in (str, int))
+                require(ident is not None)
                 code = -32602
                 params = request.get("params", {})
                 require(isinstance(params, dict))
