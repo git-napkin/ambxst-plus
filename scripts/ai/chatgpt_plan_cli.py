@@ -1,15 +1,19 @@
 """Backend CLI for local Sign in with ChatGPT account sessions."""
 import argparse
 import json
-import time
 import os
 import sys
 import time
 import uuid
 from pathlib import Path
 
-from .chatgpt_authorization import create_loopback_listener
-from .chatgpt_session import Authority, CredentialError, SecretService, Sessions
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from ai.chatgpt_authorization import create_loopback_listener
+    from ai.chatgpt_session import Authority, CredentialError, SecretService, Sessions
+else:
+    from .chatgpt_authorization import create_loopback_listener
+    from .chatgpt_session import Authority, CredentialError, SecretService, Sessions
 
 
 def host_id(config_dir):
