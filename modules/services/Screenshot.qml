@@ -86,8 +86,7 @@ QtObject {
         Process {
             property string monitorName: ""
             property string outputPath: ""
-            property real captureScale: 1
-            command: ["grim", "-s", String(captureScale), "-o", monitorName, outputPath]
+            command: ["grim", "-s", "1", "-o", monitorName, outputPath]
             running: true
             onExited: (exitCode, exitStatus) => {
                 if (exitCode !== 0) root._freezeFailed = true;
@@ -305,7 +304,7 @@ QtObject {
             root._pendingFreezes++;
             grimProcComp.createObject(root, {
                 monitorName: m.name,
-                captureScale: m.scale,
+
                 outputPath: path
             });
         }
@@ -559,7 +558,7 @@ QtObject {
         if (opts.fullScreen) {
             cmd.push("-s", "1", root._silentRaw);
         } else if (opts.monitor) {
-            cmd.push("-s", String(MonitorGeometry.scaleFactor(opts.monitor_scale)), "-o", String(opts.monitor), root._silentRaw);
+            cmd.push("-s", "1", "-o", String(opts.monitor), root._silentRaw);
         } else {
             cmd.push(root._silentRaw);
         }
