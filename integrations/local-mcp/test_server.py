@@ -1,4 +1,5 @@
 import io
+from contextlib import redirect_stderr
 import json
 import socket
 import tempfile
@@ -52,9 +53,8 @@ class Protocol(unittest.TestCase):
         desktop.capture.assert_called_once_with()
         self.assertEqual(responses[-1]["result"]["content"][0]["type"], "image")
 
-    def test_enrollment_entry_point_uses_single_output_argument_without_capture(self):
+    def test_enrollment_entry_point_serves_then_stops_on_closed_stdio(self):
         constructed = []
-        instances = []
 
         class FakeDesktop:
             def __init__(self, output):
@@ -63,33 +63,41 @@ class Protocol(unittest.TestCase):
 
             def capture(self):
                 self.capture_calls += 1
+                raise AssertionError("fixture must never invoke desktop capture")
 
-        class FakeServer:
-            def __init__(self, desktop, capture):
-                self.desktop = desktop
-                self.capture_enabled = capture
-                instances.append(self)
-
-            def serve(self, source, destination):
-                self.streams = (source, destination)
-
-        fake_stdin = io.TextIOWrapper(io.BytesIO())
-        fake_stdout = io.StringIO()
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                        "clientInfo": {"name": "fixture", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ]
+        source = io.TextIOWrapper(io.BytesIO(
+            b"".join(json.dumps(item).encode() + b"\n" for item in requests)
+        ))
+        destination = io.StringIO()
+        # Real server loop receives EOF after tools/list and returns cleanly.
         server.main(["--output", "DP-1", "--allow-capture"],
-                    desktop_factory=FakeDesktop, server_factory=FakeServer,
-                    stdin=fake_stdin, stdout=fake_stdout)
+                    desktop_factory=FakeDesktop, stdin=source, stdout=destination)
         self.assertEqual(constructed, ["DP-1"])
-        self.assertEqual(len(instances), 1)
-        self.assertTrue(instances[0].capture_enabled)
-        self.assertEqual(instances[0].desktop.capture_calls, 0)
-        self.assertEqual(instances[0].streams, (fake_stdin.buffer, fake_stdout))
+        self.assertEqual(len(destination.getvalue().splitlines()), 2)
+        listed = json.loads(destination.getvalue().splitlines()[1])
+        self.assertEqual([item["name"] for item in listed["result"]["tools"]],
+                         ["version", "capture"])
 
     def test_malformed_capture_enrollment_fails_before_backend_creation(self):
         def unexpected_backend(_output):
             self.fail("invalid enrollment must fail before constructing a desktop backend")
 
-        for args in (["--output", "DP-1"], ["--allow-capture"]):
-            with self.subTest(args=args), self.assertRaises(SystemExit):
+        invalid_arguments = (
+            ["--output", "DP-1"],
+            ["--allow-capture"],
+            ["--output", "DP-1", "--allow-capture", "--brightness-shell-pid", "123"],
+            ["--output", "DP-1", "--allow-capture", "--enable-input"],
+            ["--output", "DP-1", "--allow-capture", "--listen"],
+        )
+        for args in invalid_arguments:
+            with self.subTest(args=args), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 server.main(args, desktop_factory=unexpected_backend)
 
     def test_changed_or_ambiguous_output(self):
