@@ -4,11 +4,13 @@ import json
 import os
 import socket
 import signal
+import subprocess
 import tempfile
 import threading
 import time
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -34,12 +36,90 @@ def call(name, **args):
 
 
 class Protocol(unittest.TestCase):
+    def _track_helper_run(self, *argv, cancel_check=None):
+        original_popen = subprocess.Popen
+        self.launched_helpers = []
+
+        def tracking_popen(*args, **kwargs):
+            process = original_popen(*args, **kwargs)
+            self.launched_helpers.append(process)
+            return process
+
+        with patch.object(server.subprocess, "Popen", side_effect=tracking_popen):
+            return server.run(*argv, cancel_check=cancel_check)
+
+    def _assert_helper_reaped(self):
+        self.assertEqual(len(self.launched_helpers), 1)
+        process = self.launched_helpers[0]
+        self.assertIsNotNone(process.returncode)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(process.pid, os.WNOHANG)
+        return process
+
     def test_helper_process_is_killed_when_capture_is_revoked(self):
         started = time.monotonic()
         with self.assertRaises(InterruptedError):
             server.run(sys.executable, "-c", "import time; time.sleep(10)",
                        cancel_check=lambda: time.monotonic() - started > 0.1)
         self.assertLess(time.monotonic() - started, 2)
+
+    def test_waitid_exception_still_cleans_and_reaps_helper(self):
+        real_killpg = os.killpg
+        with patch.object(server.os, "waitid", side_effect=RuntimeError("waitid injected")), \
+             patch.object(server.os, "killpg", wraps=real_killpg) as killpg:
+            with self.assertRaisesRegex(RuntimeError, "waitid injected"):
+                self._track_helper_run(sys.executable, "-c", "import time; time.sleep(10)")
+        self._assert_helper_reaped()
+        process_pid = killpg.call_args_list[0].args[0]
+        self.assertTrue(all(call.args[0] == process_pid for call in killpg.call_args_list))
+        self.assertEqual([call.args[1] for call in killpg.call_args_list],
+                         [signal.SIGTERM, signal.SIGKILL])
+
+    def test_cancellation_callback_exception_still_cleans_and_reaps_helper(self):
+        class CallbackFailure(RuntimeError):
+            pass
+
+        with self.assertRaisesRegex(CallbackFailure, "callback injected"):
+            self._track_helper_run(sys.executable, "-c", "import time; time.sleep(10)",
+                                   cancel_check=lambda: (_ for _ in ()).throw(
+                                       CallbackFailure("callback injected")))
+        self._assert_helper_reaped()
+
+    def test_lost_child_ownership_refuses_stale_process_group_signal(self):
+        class CallbackFailure(RuntimeError):
+            pass
+
+        original_popen = subprocess.Popen
+        launched = []
+
+        def tracking_popen(*args, **kwargs):
+            process = original_popen(*args, **kwargs)
+            launched.append(process)
+            return process
+
+        def reap_then_fail():
+            while launched[0].poll() is None:
+                time.sleep(0.005)
+            raise CallbackFailure("ownership lost")
+
+        previous_cleanup_state = server._helper_group_cleanup_safe
+        self.addCleanup(setattr, server, "_helper_group_cleanup_safe", previous_cleanup_state)
+        with patch.object(server.subprocess, "Popen", side_effect=tracking_popen), \
+             patch.object(server.os, "killpg") as killpg:
+            with self.assertRaisesRegex(CallbackFailure, "ownership lost") as raised:
+                server.run(sys.executable, "-c", "pass", cancel_check=reap_then_fail)
+        self.assertTrue(any("refusing a stale group signal" in note
+                            for note in getattr(raised.exception, "__notes__", [])))
+        killpg.assert_not_called()
+        self.assertEqual(len(launched), 1)
+        self.assertIsNotNone(launched[0].returncode)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(launched[0].pid, os.WNOHANG)
+        self.assertFalse(server._helper_group_cleanup_safe)
+        with patch.object(server.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(ValueError, "helper cleanup is unavailable"):
+                server.run(sys.executable, "-c", "pass")
+            spawn.assert_not_called()
 
     def test_helper_group_escalates_after_leader_exits(self):
         with tempfile.TemporaryDirectory() as temp:

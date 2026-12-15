@@ -27,12 +27,140 @@ OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 from app_broker import runtime_socket_path
 
 
-def require(condition):
+_helper_group_cleanup_safe = True
+
+
+def require(condition, message="invalid request or unavailable session"):
     if not condition:
-        raise ValueError("invalid request or unavailable session")
+        raise ValueError(message)
+
+
+def _proc_identity(pid):
+    fields = Path(f"/proc/{pid}/stat").read_text(encoding="ascii").rsplit(") ", 1)[1].split()
+    return int(fields[2]), int(fields[3]), int(fields[19])
+
+
+class _OwnedHelperGroup:
+    """Keep the leader unreaped until its process group has been terminated."""
+
+    def __init__(self, process):
+        self.process = process
+        self.identity = None
+        self.pidfd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, error_type, error, _traceback):
+        global _helper_group_cleanup_safe
+        try:
+            self.cleanup()
+        except BaseException as cleanup_error:
+            _helper_group_cleanup_safe = False
+            try:
+                self._signal_leader(signal.SIGTERM)
+            except (OSError, ProcessLookupError):
+                pass
+            time.sleep(0.1)
+            try:
+                self._signal_leader(signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                pass
+            try:
+                self.process.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+            if error is None:
+                raise
+            if hasattr(error, "add_note"):
+                error.add_note(f"helper cleanup also failed: {cleanup_error!r}")
+        return False
+
+    def record_identity(self):
+        try:
+            self.pidfd = os.pidfd_open(self.process.pid)
+        except (AttributeError, OSError):
+            # Group cleanup still uses /proc identity while the direct child is
+            # ours; the pidfd is an additional safe handle if that identity is lost.
+            self.pidfd = None
+        identity = _proc_identity(self.process.pid)
+        if identity[0] != self.process.pid or identity[1] != self.process.pid:
+            raise RuntimeError("helper did not start in its owned process group")
+        self.identity = identity
+
+    def _still_owns_group(self):
+        if self.identity is None:
+            return False
+        try:
+            return _proc_identity(self.process.pid) == self.identity
+        except (OSError, ValueError, IndexError):
+            return False
+
+    def _signal_group(self, signum):
+        if not self._still_owns_group():
+            raise RuntimeError("helper group identity was lost; refusing a stale signal")
+        os.killpg(self.process.pid, signum)
+
+    def _signal_leader(self, signum):
+        if self.pidfd is not None and hasattr(signal, "pidfd_send_signal"):
+            signal.pidfd_send_signal(self.pidfd, signum)
+        else:
+            # Popen.send_signal polls its own child before using the numeric PID.
+            self.process.send_signal(signum)
+
+    def cleanup(self):
+        # No call to poll()/wait() may precede these signals: either could reap
+        # the leader and make its numeric process-group ID unsafe to reuse.
+        try:
+            if self._still_owns_group():
+                try:
+                    self._signal_group(signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                time.sleep(0.1)
+                if self._still_owns_group():
+                    try:
+                        self._signal_group(signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    self._signal_leader(signal.SIGKILL)
+                    self.process.wait(timeout=1.0)
+                    raise RuntimeError("helper group identity was lost during cleanup")
+            else:
+                try:
+                    self._signal_leader(signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                time.sleep(0.1)
+                try:
+                    self._signal_leader(signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.process.wait(timeout=1.0)
+                raise RuntimeError("helper child ownership was lost; refusing a stale group signal")
+            try:
+                self.process.wait(timeout=1.0)
+            except subprocess.TimeoutExpired as exc:
+                if self._still_owns_group():
+                    try:
+                        self._signal_group(signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    try:
+                        self._signal_leader(signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                raise RuntimeError("helper leader did not exit after group kill") from exc
+        finally:
+            if self.pidfd is not None:
+                os.close(self.pidfd)
+                self.pidfd = None
 
 
 def run(*argv, cancel_check=None):
+    require(_helper_group_cleanup_safe, "helper cleanup is unavailable")
     # Bound even a misbehaving helper's output before reading it into memory.
     def limit_output():
         resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT, LIMIT))
@@ -41,39 +169,22 @@ def run(*argv, cancel_check=None):
         process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
                                    stderr=subprocess.DEVNULL, preexec_fn=limit_output,
                                    start_new_session=True)
-        deadline = time.monotonic() + 4
-        cancelled = False
-        timed_out = False
-        while True:
-            if cancel_check and cancel_check():
-                cancelled = True
-                break
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            # WNOWAIT observes completion without releasing the leader PID/PGID.
-            # Keep it reserved until the entire owned helper group is gone.
-            status = os.waitid(os.P_PID, process.pid,
-                               os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            if status is not None and status.si_pid == process.pid:
+        with _OwnedHelperGroup(process) as helper:
+            helper.record_identity()
+            deadline = time.monotonic() + 4
+            while True:
                 if cancel_check and cancel_check():
-                    cancelled = True
-                break
-            time.sleep(0.02)
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        time.sleep(0.1)
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
-        if cancelled:
-            raise InterruptedError("capture request was revoked")
-        if timed_out:
-            raise subprocess.TimeoutExpired(argv, 4)
+                    raise InterruptedError("capture request was revoked")
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(argv, 4)
+                # WNOWAIT observes completion without releasing the leader PID/PGID.
+                status = os.waitid(os.P_PID, process.pid,
+                                   os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                if status is not None and status.si_pid == process.pid:
+                    if cancel_check and cancel_check():
+                        raise InterruptedError("capture request was revoked")
+                    break
+                time.sleep(0.02)
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, argv)
         require(output.tell() < LIMIT)
