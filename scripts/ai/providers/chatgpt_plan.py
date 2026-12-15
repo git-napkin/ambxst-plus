@@ -11,6 +11,8 @@ RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 def normalize_plan_model(item, client_id, subject):
     """Preserve account binding and conservative capabilities on picker entries."""
+    modalities = item.get("input_modalities")
+    accepts_images = isinstance(modalities, list) and "image" in modalities
     return {
         "model": item["slug"],
         "name": item["display_name"],
@@ -18,7 +20,9 @@ def normalize_plan_model(item, client_id, subject):
         "visibility": item.get("visibility", ""),
         "client_id": client_id,
         "subject": subject,
-        "accepts_images": False,
+        # Never infer vision from a model name or display label. Only an
+        # explicit image modality from the authenticated catalog enables it.
+        "accepts_images": accepts_images,
         "requires_key": False,
     }
 
@@ -60,21 +64,36 @@ class ChatGPTPlanProvider(Provider):
         if not api_key:
             yield {"type": "error", "error": "ChatGPT plan session is unavailable. Sign in again."}
             return
-        if tools:
-            yield {"type": "error", "error": "This ChatGPT plan route does not support local tools yet."}
-            return
-        instructions, inputs = [], []
-        for message in messages or []:
-            role = message.get("role", "user")
-            if role in ("system", "developer"):
-                instructions.append(message.get("content") or "")
-                continue
-            if role not in ("user", "assistant") or message.get("attachments") or message.get("tool_calls"):
-                yield {"type": "error", "error": "This ChatGPT plan route supports text messages only."}
+        computer_use = bool(tools)
+        if computer_use:
+            try:
+                from .chatgpt_plan_computer_use import namespaced_tools, responses_input
+                mapped_tools = namespaced_tools(tools, model)
+                computer_use_inputs = responses_input(messages, model)
+            except ValueError as exc:
+                yield {"type": "error", "error": str(exc)}
                 return
-            inputs.append({"role": role, "content": message.get("content") or ""})
+        else:
+            mapped_tools, computer_use_inputs = [], []
+        instructions, inputs = [], list(computer_use_inputs)
+        if computer_use:
+            for message in messages or []:
+                if message.get("role") in ("system", "developer"):
+                    instructions.append(message.get("content") or "")
+        else:
+            for message in messages or []:
+                role = message.get("role", "user")
+                if role in ("system", "developer"):
+                    instructions.append(message.get("content") or "")
+                    continue
+                if role not in ("user", "assistant") or message.get("attachments") or message.get("tool_calls"):
+                    yield {"type": "error", "error": "This ChatGPT plan route supports text messages only."}
+                    return
+                inputs.append({"role": role, "content": message.get("content") or ""})
         body = {"model": model.get("model") or model.get("slug"), "instructions": "\n\n".join(instructions),
                 "input": inputs, "store": False, "stream": True}
+        if mapped_tools:
+            body["tools"] = mapped_tools
         try:
             response = self.transport(RESPONSES_URL, {
                 "Authorization": "Bearer " + api_key,
@@ -91,11 +110,15 @@ class ChatGPTPlanProvider(Provider):
                             payload = json.loads("\n".join(payload_lines))
                             if event_name == "response.output_text.delta":
                                 yield {"type": "token", "text": payload.get("delta", "")}
+                            elif event_name == "response.completed":
+                                completed = True
+                                if computer_use:
+                                    from .chatgpt_plan_computer_use import completed_function_calls
+                                    for call in completed_function_calls(payload):
+                                        yield call
                             elif event_name in ("response.failed", "error"):
                                 yield {"type": "error", "error": payload.get("error", "Responses request failed")}
                                 return
-                            elif event_name == "response.completed":
-                                completed = True
                         event_name, payload_lines = "", []
                     elif line.startswith("event:"):
                         event_name = line[6:].strip()
@@ -105,6 +128,10 @@ class ChatGPTPlanProvider(Provider):
                     payload = json.loads("\n".join(payload_lines))
                     if event_name == "response.completed":
                         completed = True
+                        if computer_use:
+                            from .chatgpt_plan_computer_use import completed_function_calls
+                            for call in completed_function_calls(payload):
+                                yield call
                 if not completed:
                     yield {"type": "error", "error": "Responses stream ended before completion"}
             finally:

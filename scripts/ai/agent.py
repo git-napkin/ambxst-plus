@@ -415,7 +415,14 @@ class Agent:
 
     def _tool_schemas(self):
         if str((self.model or {}).get("provider") or "").lower() == "chatgpt_plan":
-            return []
+            from ai.providers.chatgpt_plan_computer_use import model_accepts_images
+            from ai.execution_profile import NEVER
+            if not model_accepts_images(self.model) or self.ctx.profile.computer_use == NEVER:
+                return []
+            available = set(advertised_tool_names(self.ctx))
+            names = [name for name in ("request_computer_use", "use_computer")
+                     if name in available and self.registry.known(name)]
+            return self.registry.schemas(names)
         names = advertised_tool_names(self.ctx)
         for tool in self.registry._tools.values():
             if tool.name not in names and getattr(tool, "command", None):
