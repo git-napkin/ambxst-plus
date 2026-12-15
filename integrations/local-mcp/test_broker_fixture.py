@@ -5,7 +5,9 @@ import sys
 import socket
 import threading
 import unittest
+from unittest import mock
 
+import broker_fixture
 from broker_fixture import serve_one
 
 
@@ -134,6 +136,30 @@ class BrokerFixtureTests(unittest.TestCase):
 
     def test_operator_denial_does_not_call_backend(self):
         result, response = self.run_channel(self.request(), approve=lambda _request: False)
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(json.loads(response), {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
+    def test_approval_callback_exception_denies_and_closes_pidfd_and_channel(self):
+        pidfd = os.open(os.devnull, os.O_RDONLY)
+
+        def fail_approval(_request):
+            raise RuntimeError("approval UI failed")
+
+        with mock.patch.object(broker_fixture.os, "pidfd_open", return_value=pidfd), \
+                mock.patch.object(broker_fixture.os, "close", wraps=os.close) as close_pidfd:
+            result, response = self.run_channel(self.request(), approve=fail_approval)
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(json.loads(response), {"ok": False})
+        close_pidfd.assert_called_once_with(pidfd)
+        self.assertEqual(self.backend.values, [])
+
+    def test_backend_exception_returns_denial_and_closes_channel(self):
+        def fail_backend(_value):
+            raise RuntimeError("backend failed")
+
+        self.backend.set_brightness = fail_backend
+        result, response = self.run_channel(self.request())
         self.assertEqual(result, {"ok": False})
         self.assertEqual(json.loads(response), {"ok": False})
         self.assertEqual(self.backend.values, [])

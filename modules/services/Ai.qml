@@ -85,7 +85,8 @@ Singleton {
     property string savedRoute: ""
 
     function routeOf(model) {
-        return model ? JSON.stringify([model.provider, model.model, model.key_id || model.provider]) : "";
+        return model ? JSON.stringify([model.provider, model.model, model.key_id || model.provider,
+                                        model.client_id || "", model.subject || ""]) : "";
     }
 
     function findRoute(id, route) {
@@ -146,7 +147,9 @@ Singleton {
             return false;
         return String(a.provider || "").toLowerCase() === String(b.provider || "").toLowerCase()
             && root.modelIdOf(a) === root.modelIdOf(b)
-            && String(a.key_id || "") === String(b.key_id || "");
+            && String(a.key_id || "") === String(b.key_id || "")
+            && String(a.client_id || "") === String(b.client_id || "")
+            && String(a.subject || "") === String(b.subject || "");
     }
 
     function providerDefault(provider) {
@@ -264,6 +267,12 @@ Singleton {
             endpoint: model.endpoint,
             key_id: model.key_id || model.provider
         };
+        if (model.client_id)
+            payload.client_id = model.client_id;
+        if (model.subject)
+            payload.subject = model.subject;
+        if (model.accepts_images === false)
+            payload.accepts_images = false;
         if (model.inputModalities && model.inputModalities.length)
             payload.input_modalities = model.inputModalities;
         else if (model.input_modalities && model.input_modalities.length)
@@ -915,6 +924,9 @@ Singleton {
                 provider: item.provider,
                 requires_key: item.requires_key !== false,
                 key_id: item.key_id || item.provider,
+                client_id: item.client_id || "",
+                subject: item.subject || "",
+                accepts_images: item.accepts_images !== false,
                 inputModalities: item.input_modalities || item.inputModalities || []
             }));
         }
@@ -936,7 +948,7 @@ Singleton {
             const m = newModels[i];
             let dup = false;
             for (let j = 0; j < updated.length; j++) {
-                if (root.modelIdOf(updated[j]) === root.modelIdOf(m) && (updated[j].key_id || "") === (m.key_id || "") && String(updated[j].provider || "").toLowerCase() === String(m.provider || "").toLowerCase()) {
+                if (root.isSameModel(updated[j], m)) {
                     dup = true;
                     break;
                 }

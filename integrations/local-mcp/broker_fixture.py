@@ -105,6 +105,7 @@ def serve_one(connection, expected_peer_pid, app_context, approve, backend, cloc
     session_id, target, target_revision, scope, expires_at, and generation.
     """
     pidfd = None
+    response = {"ok": False}
     try:
         if connection.family != socket.AF_UNIX or connection.type & 0xF != socket.SOCK_SEQPACKET:
             raise PermissionError("expected private Unix seqpacket channel")
@@ -148,16 +149,24 @@ def serve_one(connection, expected_peer_pid, app_context, approve, backend, cloc
         if request["action"] == "set_brightness":
             backend.set_brightness(request["value"])
         response = {"ok": True}
-    except (ValueError, TypeError, KeyError, PermissionError, OSError):
-        response = {"ok": False}
-    try:
-        connection.send(json.dumps(response, separators=(",", ":")).encode())
-    except OSError:
+    except Exception:
+        # Approval callbacks and backend adapters are outside this fixture's
+        # control. Any failure must deny the request and still release handles.
         response = {"ok": False}
     finally:
+        try:
+            connection.send(json.dumps(response, separators=(",", ":")).encode())
+        except OSError:
+            response = {"ok": False}
         if pidfd is not None:
-            os.close(pidfd)
-        connection.close()
+            try:
+                os.close(pidfd)
+            except OSError:
+                pass
+        try:
+            connection.close()
+        except OSError:
+            pass
     return response
 
 

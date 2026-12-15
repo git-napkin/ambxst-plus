@@ -64,6 +64,7 @@ Item {
 
     readonly property var chatProviders: [
         { id: "openai", title: "OpenAI" },
+        { id: "chatgpt_plan", title: "ChatGPT plan" },
         { id: "openrouter", title: "OpenRouter" }
     ]
 
@@ -121,6 +122,8 @@ Item {
             Config.ai.customModels;
             Config.ai.customModelsJson;
             Config.ai.manualModelsJson;
+            if (picker.providerId === "chatgpt_plan")
+                return picker.allModels.length > 0;
             if (picker.hasKey)
                 return true;
             return picker.manuals.length > 0 || picker.ignoreCatalog;
@@ -1014,7 +1017,7 @@ Item {
 
                 SettingsRow {
                     label: qsTr("Plan model route")
-                    description: qsTr("Plan-backed Responses model selection will be available after the inference route is connected.")
+                    description: qsTr("Select a model from the account catalog. Plan route supports text only and has no native desktop tools.")
                 }
             }
 
@@ -1026,6 +1029,7 @@ Item {
 
                     KeyEntry {
                         providerId: modelData.id
+                        visible: modelData.id !== "chatgpt_plan"
                     }
 
                     ProviderModels {

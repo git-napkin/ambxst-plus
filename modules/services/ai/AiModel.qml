@@ -9,6 +9,9 @@ QtObject {
     required property string provider // "openai", "openrouter", "custom"
     property bool requires_key: false
     property string key_id: ""
+    property string client_id: ""
+    property string subject: ""
+    property bool accepts_images: true
     property string key_get_link: ""
     property string key_get_description: ""
     property string api_format: "" // Legacy compat
