@@ -27,3 +27,8 @@ Use a fake OAuth authority and SSE transport with generated signing keys, a fake
 - [Models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 - [Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 - [UI and usage guidelines](https://developers.openai.com/siwc/ui-ux-guidelines)
+
+The callback listener binds an ephemeral IPv4 loopback port and returns the
+matching authorization attempt. Run its request loop on a worker thread, then
+exchange the single accepted callback with the session layer. The Responses
+client is mock tested and still needs binding to the app's turn manager.

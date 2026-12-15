@@ -53,3 +53,35 @@ class AuthorizationAttempt:
             raise ValueError("Incomplete or mismatched registration")
         return dict(grant_type="authorization_code", client_id=issued, code=code,
                     code_verifier=self.verifier, redirect_uri=self.redirect_uri, resource=RESOURCE)
+
+
+
+def create_loopback_listener(host_id, client_id=""):
+    """Create a bound callback server and matching authorization attempt."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class CallbackServer(HTTPServer):
+        allow_reuse_address = False
+
+    class CallbackHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            try:
+                self.server.attempt.exchange_fields(self.path)
+                self.server.callback_target = self.path
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.server.callback_received.set()
+                self.wfile.write(b"Sign-in complete. Return to Ambxst[+].")
+            except ValueError:
+                self.send_error(400)
+
+        def log_message(self, *_args):
+            pass
+
+    server = CallbackServer(("127.0.0.1", 0), CallbackHandler)
+    server.attempt = AuthorizationAttempt(server.server_port, host_id, client_id)
+    server.callback_target = None
+    from threading import Event
+    server.callback_received = Event()
+    return server

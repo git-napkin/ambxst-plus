@@ -33,3 +33,21 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(attempt.exchange_fields(target)["client_id"], attempt.client_id)
         with self.assertRaises(ValueError):
             attempt.exchange_fields(target + "&client_id=oaiapp_another")
+
+    def test_loopback_listener_uses_matching_ephemeral_port(self):
+        import threading
+        from urllib.request import urlopen
+        from scripts.ai.chatgpt_authorization import create_loopback_listener
+
+        server = create_loopback_listener("urn:uuid:local")
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+        self.assertEqual(server.attempt.port, server.server_port)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        callback = (server.attempt.redirect_uri + "?state=" + server.attempt.state
+                    + "&code=fake&client_id=oaiapp_fake")
+        with urlopen(callback, timeout=2) as result:
+            self.assertEqual(result.status, 200)
+        self.assertTrue(server.callback_received.wait(1))
