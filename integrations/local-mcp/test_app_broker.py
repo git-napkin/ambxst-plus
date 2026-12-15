@@ -292,6 +292,7 @@ class AppBrokerTests(unittest.TestCase):
         marker = str(Path(self.temp.name) / "click.json")
         overlay_file = str(Path(self.temp.name) / "overlay-active")
         output_changed_file = str(Path(self.temp.name) / "output-changed")
+        content_changed_file = str(Path(self.temp.name) / "content-changed")
         self.owner.stdin.write('{"type":"shutdown"}\n')
         self.owner.stdin.flush()
         self.owner.wait(timeout=2)
@@ -299,7 +300,8 @@ class AppBrokerTests(unittest.TestCase):
         self.owner = self._start_broker(FAKE_BROKER,
             extra_env={"FAKE_CLICK_DISPATCH": marker,
                        "FAKE_CLICK_OVERLAY_FILE": overlay_file,
-                       "FAKE_CLICK_OUTPUT_CHANGED_FILE": output_changed_file})
+                       "FAKE_CLICK_OUTPUT_CHANGED_FILE": output_changed_file,
+                       "FAKE_RECAPTURE_CONTENT_CHANGED_FILE": content_changed_file})
         self.assertEqual(read_line(self.owner), {"type": "ready"})
         client = self._start_real_mcp_server()
         try:
@@ -364,6 +366,7 @@ class AppBrokerTests(unittest.TestCase):
                               click_event["target"], click_event["captureId"],
                               click_event["x"], click_event["y"]),
                              ("request", "click_named_output", "DP-test", capture_id, 1, 1))
+            self.assertTrue(click_event["previewData"].startswith("iVBORw0KGgo"))
             self.assertEqual(click_event["peerPid"], client.pid)
             click_grant = "c" * 32
             self._owner_write(self._click_binding("decision", click_event, grantId=click_grant))
@@ -379,6 +382,10 @@ class AppBrokerTests(unittest.TestCase):
                 "target":"DP-test", "targetRevision":11, "x":1, "y":1,
                 "grantId":click_grant})
             self._owner_write(self._click_binding("before_click_commit_result", click_event,
+                                                   grantId=click_grant))
+            final = read_line(self.owner)
+            self.assertEqual(final["type"], "before_click_final")
+            self._owner_write(self._click_binding("before_click_final_result", click_event,
                                                    grantId=click_grant))
             clicked = read_line(client)
             self.assertEqual(clicked["id"], 5)
@@ -422,6 +429,7 @@ class AppBrokerTests(unittest.TestCase):
             self.assertEqual(json.loads(Path(marker).read_text()),
                 {"target":"DP-test", "x":1, "y":1, "button":"left", "count":1})
             self.assertFalse(read_line(self.owner)["success"])
+
             Path(overlay_file).unlink()
 
             client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":9, "method":"tools/call",
@@ -449,6 +457,32 @@ class AppBrokerTests(unittest.TestCase):
             self.assertEqual(json.loads(Path(marker).read_text()),
                 {"target":"DP-test", "x":1, "y":1, "button":"left", "count":1})
             self.assertFalse(read_line(self.owner)["success"])
+
+            Path(output_changed_file).unlink()
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":11, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            content_capture = self._read_request_event()
+            self._respond(content_capture, True)
+            self._authorize_capture_stages(content_capture)
+            read_line(client)
+            self.assertTrue(read_line(self.owner)["success"])
+            Path(content_changed_file).touch()
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":12, "method":"tools/call",
+                "params":{"name":"click", "arguments":{"capture_id":content_capture["captureId"],
+                                                               "x":1,"y":1}}}) + "\n")
+            client.stdin.flush()
+            content_event = read_line(self.owner)
+            self._owner_write(self._click_binding("decision", content_event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click")
+            self._owner_write(self._click_binding("before_click_result", content_event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click_commit")
+            self._owner_write(self._click_binding("before_click_commit_result", content_event))
+            content_denied = read_line(client)
+            self.assertTrue(content_denied["result"]["isError"])
+            self.assertFalse(read_line(self.owner)["success"])
+            self.assertEqual(json.loads(Path(marker).read_text()),
+                {"target":"DP-test", "x":1, "y":1, "button":"left", "count":1})
         finally:
             if client.poll() is None:
                 client.terminate()
@@ -464,6 +498,91 @@ class AppBrokerTests(unittest.TestCase):
                 "grantId":"c" * 32})
             value.update(overrides)
         return value
+
+    def test_cancel_during_fresh_capture_stops_before_click(self):
+        started = Path(self.temp.name) / "recapture-started"
+        marker = Path(self.temp.name) / "click.json"
+        self.owner.stdin.write('{"type":"shutdown"}\n')
+        self.owner.stdin.flush()
+        self.owner.wait(timeout=2)
+        self._close_process(self.owner)
+        self.owner = self._start_broker(FAKE_BROKER, extra_env={
+            "FAKE_RECAPTURE_STARTED": str(started), "FAKE_CLICK_DISPATCH": str(marker)})
+        self.assertEqual(read_line(self.owner), {"type":"ready"})
+        client = self._start_real_mcp_server()
+        try:
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2025-11-25", "capabilities":{},
+                          "clientInfo":{"name":"fixture","version":"1"}}}) + "\n")
+            client.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            self.assertEqual(read_line(client)["result"]["protocolVersion"], "2025-11-25")
+            capture = self._read_request_event()
+            self._respond(capture, True)
+            self._authorize_capture_stages(capture)
+            read_line(client)
+            self.assertTrue(read_line(self.owner)["success"])
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":3, "method":"tools/call",
+                "params":{"name":"click", "arguments":{"capture_id":capture["captureId"],
+                                                               "x":1,"y":1}}}) + "\n")
+            client.stdin.flush()
+            event = read_line(self.owner)
+            self._owner_write(self._click_binding("decision", event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click")
+            self._owner_write(self._click_binding("before_click_result", event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click_commit")
+            self._owner_write(self._click_binding("before_click_commit_result", event))
+            deadline = time.monotonic() + 2
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(started.exists(), "fresh capture did not start")
+            self._owner_write({"type":"cancel", "handle":event["handle"]})
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertFalse(read_line(self.owner)["success"])
+            self.assertFalse(marker.exists())
+        finally:
+            if client.poll() is None:
+                client.terminate()
+                client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_expired_capture_reference_denies_click_before_prompt(self):
+        self.owner.stdin.write('{"type":"shutdown"}\n')
+        self.owner.stdin.flush()
+        self.owner.wait(timeout=2)
+        self._close_process(self.owner)
+        self.owner = self._start_broker(FAKE_BROKER, extra_env={
+            "FAKE_CAPTURE_REFERENCE_TTL": "0.02"})
+        self.assertEqual(read_line(self.owner), {"type":"ready"})
+        client = self._start_real_mcp_server()
+        try:
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2025-11-25", "capabilities":{},
+                          "clientInfo":{"name":"fixture","version":"1"}}}) + "\n")
+            client.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            read_line(client)
+            capture = self._read_request_event()
+            self._respond(capture, True)
+            self._authorize_capture_stages(capture)
+            read_line(client)
+            self.assertTrue(read_line(self.owner)["success"])
+            time.sleep(0.05)
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":3, "method":"tools/call",
+                "params":{"name":"click", "arguments":{"capture_id":capture["captureId"],
+                                                               "x":1,"y":1}}}) + "\n")
+            client.stdin.flush()
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertFalse(read_line(self.owner)["success"])
+        finally:
+            if client.poll() is None:
+                client.terminate()
+                client.wait(timeout=2)
+            self._close_process(client)
 
     def test_approval_is_single_connection_and_not_reused(self):
         first = self._start_capture_call()

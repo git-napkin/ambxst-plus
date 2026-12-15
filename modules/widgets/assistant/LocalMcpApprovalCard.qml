@@ -10,6 +10,12 @@ StyledRect {
     property var consentController: null
     property var request: consentController ? consentController.pendingRequest : null
     property string focusedAction: "reject"
+    property bool previewLoaded: false
+    property string previewCaptureId: ""
+    onRequestChanged: {
+        previewLoaded = false;
+        previewCaptureId = "";
+    }
     visible: request !== null
     focus: visible
     Keys.enabled: visible
@@ -78,6 +84,57 @@ StyledRect {
             font.weight: Font.Medium
         }
 
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.request && root.request.action === "click.named_output" ? 180 : 0
+            visible: root.request && root.request.action === "click.named_output"
+            clip: true
+            Image {
+                id: capturePreview
+                anchors.centerIn: parent
+                width: Math.min(parent.width, 320)
+                height: Math.min(parent.height, 170)
+                fillMode: Image.PreserveAspectFit
+                cache: false
+                source: root.request && root.request.action === "click.named_output"
+                    ? "data:image/png;base64," + root.request.previewData : ""
+                onStatusChanged: {
+                    root.previewLoaded = status === Image.Ready && root.request
+                        && root.request.action === "click.named_output"
+                        && sourceSize.width === root.request.width
+                        && sourceSize.height === root.request.height;
+                    root.previewCaptureId = root.previewLoaded ? root.request.captureId : "";
+                }
+            }
+            Rectangle {
+                visible: root.previewLoaded
+                width: 14
+                height: 14
+                radius: 7
+                color: "#e53935"
+                border.color: "white"
+                border.width: 2
+                x: root.request ? capturePreview.x + (capturePreview.width - Math.min(capturePreview.width,
+                    capturePreview.height * root.request.width / root.request.height)) / 2
+                    + (root.request.x / root.request.width)
+                        * Math.min(capturePreview.width, capturePreview.height
+                            * root.request.width / root.request.height) - width / 2 : 0
+                y: root.request ? capturePreview.y + (capturePreview.height - Math.min(capturePreview.height,
+                    capturePreview.width * root.request.height / root.request.width)) / 2
+                    + (root.request.y / root.request.height)
+                        * Math.min(capturePreview.height, capturePreview.width
+                            * root.request.height / root.request.width) - height / 2 : 0
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: !root.previewLoaded
+                text: qsTr("Loading local capture preview…")
+                color: Colors.outline
+                font.family: Config.theme.font
+                font.pixelSize: Styling.fontSize(-3)
+            }
+        }
+
         Text {
             Layout.fillWidth: true
             text: root.request ? root.request.peerLabel : ""
@@ -107,7 +164,7 @@ StyledRect {
                         .arg(root.request.geometry.height)
                     : (root.request.action === "click.named_output"
                         ? (root.request.adapterEnrolled
-                            ? qsTr("Approve one left click on %1 at captured image pixel (%2, %3)? This uses the latest image and requires a fresh capture for another click.")
+                            ? qsTr("Approve one left click on %1 at captured image pixel (%2, %3)? The app checks a fresh capture immediately before clicking; capture and input cannot be atomic.")
                                 .arg(root.request.target).arg(root.request.x).arg(root.request.y)
                             : qsTr("Enroll this local process session for later click requests on %1? No click will happen now. UID/PID identifies the process session, not its executable; every later click needs its own approval.")
                                 .arg(root.request.target))

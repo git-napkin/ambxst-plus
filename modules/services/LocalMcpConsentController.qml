@@ -108,7 +108,7 @@ QtObject {
         else if (payload.action === "brightness.set_named_monitor")
             expectedKeys.push("monitorIdentity", "value");
         else if (_clickAction(payload.action))
-            expectedKeys.push("captureId", "x", "y", "width", "height");
+            expectedKeys.push("captureId", "x", "y", "width", "height", "previewData");
         else
             expectedKeys.push("value");
         if (Object.keys(payload).length !== expectedKeys.length
@@ -134,6 +134,9 @@ QtObject {
                         || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
                 || (_clickAction(payload.action)
                     && (!/^[0-9a-f]{32}$/.test(payload.captureId)
+                        || typeof payload.previewData !== "string" || payload.previewData.length < 16
+                        || payload.previewData.length > 5592408
+                        || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(payload.previewData)
                         || !Number.isInteger(payload.x) || payload.x < 0 || payload.x >= 8192
                         || !Number.isInteger(payload.y) || payload.y < 0 || payload.y >= 8192
                         || !Number.isInteger(payload.width) || payload.width <= 0 || payload.width > 8192
@@ -200,6 +203,7 @@ QtObject {
             y: _clickAction(payload.action) ? payload.y : -1,
             width: _clickAction(payload.action) ? payload.width : 0,
             height: _clickAction(payload.action) ? payload.height : 0,
+            previewData: _clickAction(payload.action) ? payload.previewData : "",
             target: current.target,
             targetRevision: current.targetRevision,
             appSessionId: current.sessionId,

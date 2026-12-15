@@ -22,9 +22,9 @@ def _chunk(kind, payload):
             + struct.pack(">I", binascii.crc32(kind + payload) & 0xffffffff))
 
 
-def fake_png(width=2, height=2):
+def fake_png(width=2, height=2, pixel=b"\x22\x44\x66\xff"):
     header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    rows = b"".join(b"\0" + b"\x22\x44\x66\xff" * width for _ in range(height))
+    rows = b"".join(b"\0" + pixel * width for _ in range(height))
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", header)
             + _chunk(b"tEXt", b"fixture\0" + b"x" * 50000)
             + _chunk(b"IDAT", zlib.compress(rows)) + _chunk(b"IEND", b""))
@@ -60,6 +60,21 @@ class FakeBackend:
         return {"type": "image", "mimeType": "image/png",
                 "data": base64.b64encode(fake_png()).decode("ascii")}
 
+    def matches_capture(self, approved_png):
+        marker = os.environ.get("FAKE_RECAPTURE_STARTED")
+        if marker:
+            with open(marker, "w", encoding="utf-8") as stream:
+                stream.write("started")
+            while not self.cancel_check():
+                time.sleep(0.01)
+            raise InterruptedError("fixture recapture cancelled")
+        output_file = os.environ.get("FAKE_RECAPTURE_OUTPUT_CHANGED_FILE")
+        if os.environ.get("FAKE_RECAPTURE_OUTPUT_CHANGED") == "1" or (output_file and Path(output_file).exists()):
+            self.geometry = (1, "changed", 2, 2, 0, 0, 1.0, 0)
+        changed_file = os.environ.get("FAKE_RECAPTURE_CONTENT_CHANGED_FILE")
+        changed = os.environ.get("FAKE_RECAPTURE_CONTENT_CHANGED") == "1" or (changed_file and Path(changed_file).exists())
+        return approved_png == fake_png(pixel=b"\x22\x44\x67\xff" if changed else b"\x22\x44\x66\xff")
+
 
 if __name__ == "__main__":
     def fake_click(target, x, y, _cancel_check=None, before_button_check=None):
@@ -85,4 +100,5 @@ if __name__ == "__main__":
     def fake_dispatch(target, x, y, cancel_check, before_button_check):
         fake_click(target, x, y, cancel_check, before_button_check)
 
-    run(socket_path, capture_backend_factory=FakeBackend, click_dispatcher=fake_dispatch)
+    run(socket_path, capture_backend_factory=FakeBackend, click_dispatcher=fake_dispatch,
+        capture_reference_seconds=float(os.environ.get("FAKE_CAPTURE_REFERENCE_TTL", "15")))

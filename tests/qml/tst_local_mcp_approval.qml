@@ -159,6 +159,7 @@ TestCase {
         request.y = 123;
         request.width = 1920;
         request.height = 1080;
+        request.previewData = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGNQckn7D8IMMAYAOywHLRVsNsgAAAAASUVORK5CYII=";
         delete request.value;
         return request;
     }

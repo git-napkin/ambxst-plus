@@ -137,6 +137,9 @@ Singleton {
             return false;
         if (isClick) {
             const reference = _completedCaptureReference;
+            if (typeof payload.previewData !== "string" || payload.previewData.length > 5592408
+                    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(payload.previewData))
+                return false;
             if (!reference || !CaptureReference.matches(reference, currentContext(payload.target,
                     "capture.named_output"), Date.now())
                     || reference.reference !== payload.captureId
@@ -159,7 +162,8 @@ Singleton {
             expiresAt: payload.expiresAt,
             ...(isBrightness ? { value: payload.value, monitorIdentity: context.brightnessIdentity }
                 : (isClick ? { captureId: payload.captureId, x: payload.x, y: payload.y,
-                    width: _completedCaptureReference.width, height: _completedCaptureReference.height }
+                    width: _completedCaptureReference.width, height: _completedCaptureReference.height,
+                    previewData: payload.previewData }
                     : { geometry: { width: context.outputGeometry.captureWidth,
                         height: context.outputGeometry.captureHeight }, captureId: payload.captureId }))
         });
@@ -446,6 +450,8 @@ Singleton {
     }
 
     function handleBrokerLine(line) {
+        if (typeof line !== "string" || line.length > 6000000)
+            return;
         let message;
         try { message = JSON.parse(line); } catch (_error) { return; }
         if (message.type === "ready") {
@@ -523,6 +529,26 @@ Singleton {
             if (permitted)
                 binding.phase = "dispatching";
             broker.write(JSON.stringify(bindingMessage("before_click_commit_result",
+                binding || { handle: message.handle }, permitted)) + "\n");
+            if (!permitted) {
+                invalidateCompletedCaptureReference();
+                removeBrokerBinding(message.handle);
+            }
+        } else if (message.type === "before_click_final") {
+            const binding = brokerBindings[message.handle];
+            const matches = !!binding && binding.action === "click.named_output"
+                && binding.phase === "dispatching" && binding.overlayHidden === true
+                && binding.grantId === message.grantId && binding.captureId === message.captureId
+                && binding.target === message.target && binding.targetRevision === message.targetRevision
+                && binding.x === message.x && binding.y === message.y && bindingMatchesCurrent(binding);
+            const grant = matches ? { type: "local_mcp.click.v1", grantId: binding.grantId,
+                sessionId: binding.sessionId, generation: binding.generation,
+                target: binding.target, targetRevision: binding.targetRevision,
+                captureId: binding.captureId, x: binding.x, y: binding.y,
+                expiresAt: binding.grantExpiresAt } : null;
+            const gate = matches ? ComputerUse.gateLocalMcpClick(grant, true) : null;
+            const permitted = !!gate && gate.allowed === true;
+            broker.write(JSON.stringify(bindingMessage("before_click_final_result",
                 binding || { handle: message.handle }, permitted)) + "\n");
             if (!permitted) {
                 invalidateCompletedCaptureReference();

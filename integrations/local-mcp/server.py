@@ -268,6 +268,8 @@ class Desktop:
 
     def capture(self):
         self.check()
+        # Do not request cursor rendering; the click flow compares the same
+        # compositor pixels after moving the pointer.
         data = run("grim", "-s", "1", "-o", self.output, "-",
                    cancel_check=self.cancel_check)
         self.check()
@@ -276,6 +278,19 @@ class Desktop:
         require(0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216)
         return {"type": "image", "mimeType": "image/png",
                 "data": base64.b64encode(data).decode("ascii")}
+
+    def matches_capture(self, approved_png):
+        if not isinstance(approved_png, bytes) or not 24 <= len(approved_png) <= MAX_CONSENT_IMAGE_BYTES:
+            return False
+        self.check()
+        current = self.capture()
+        current_png = base64.b64decode(current["data"], validate=True)
+        if (len(current_png) > MAX_CONSENT_IMAGE_BYTES
+                or current_png[12:16] != b"IHDR"
+                or struct.unpack(">II", current_png[16:24]) != (self.geometry[2], self.geometry[3])):
+            return False
+        self.check()
+        return current_png == approved_png
 
 
 class ConsentClient:
