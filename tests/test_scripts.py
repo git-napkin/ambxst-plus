@@ -2953,6 +2953,23 @@ class TestComputerUse(unittest.TestCase):
                     {"status": "ok", "width": 800}, {"status": status, "width": 640},
                 ])
 
+        with patch.object(
+            tool,
+            "_one",
+            side_effect=[
+                {"status": "ok", "image_base64": "stale-image", "width": 800},
+                {"status": "ok", "action": "move", "x": 20, "y": 30},
+            ],
+        ):
+            result = tool.execute(ctx, {"actions": [{"action": "screenshot"}, {"action": "move"}]})
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("image_base64", result)
+        self.assertNotIn("stale-image", str(result))
+        self.assertEqual(result["results"], [
+            {"status": "ok", "width": 800},
+            {"status": "ok", "action": "move", "x": 20, "y": 30},
+        ])
+
     def test_snapshot_auto_shots_when_tree_unusable(self):
         from unittest.mock import patch
         from ai.tools.computer_use import UseComputerTool
