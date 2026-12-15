@@ -6,6 +6,7 @@ Peer credentials are session labels only; every request still needs visible
 approval from the owning app.
 """
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -15,16 +16,21 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import time
 import uuid
 
 
 MAX_FRAME = 4096
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+IMAGE_CHUNK_BYTES = 48 * 1024
 APPROVAL_SECONDS = 30
+OWNER_CONFIRM_SECONDS = 5
 SOCKET_DIRECTORY = "ambxst+-mcp"
 SOCKET_NAME = "capture-consent.sock"
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+SESSION_ID = re.compile(r"[0-9a-f]{32}\Z")
 STOP = False
 
 
@@ -138,9 +144,16 @@ def _peer_credentials(connection):
     return uid, pid
 
 
-def _decision_from_owner(stdin, connection, handle, deadline):
+def _live_connection(connection):
+    poller = select.poll()
+    poller.register(connection, select.POLLIN | select.POLLHUP | select.POLLERR | select.POLLRDHUP)
+    events = poller.poll(0)
+    return not events
+
+
+def _owner_message(stdin, connection, handle, expected_type, deadline):
     selector = select.poll()
-    selector.register(connection, select.POLLHUP | select.POLLERR | select.POLLRDHUP)
+    selector.register(connection, select.POLLIN | select.POLLHUP | select.POLLERR | select.POLLRDHUP)
     selector.register(stdin.fileno(), select.POLLIN | select.POLLHUP | select.POLLERR)
     while not STOP:
         remaining = deadline - time.monotonic()
@@ -149,38 +162,98 @@ def _decision_from_owner(stdin, connection, handle, deadline):
         events = selector.poll(max(1, min(remaining, 0.1) * 1000))
         for fd, flags in events:
             if fd == connection.fileno():
-                if flags & (select.POLLHUP | select.POLLERR | select.POLLRDHUP):
-                    return None
-                try:
-                    if not connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT):
-                        return None
-                except BlockingIOError:
-                    pass
-                except OSError:
-                    return None
+                return None  # Unexpected second frame or a closed connection.
             elif fd == stdin.fileno():
                 line = stdin.readline(MAX_FRAME + 1)
                 if not line or len(line) > MAX_FRAME:
-                    return False
+                    return None
                 try:
                     command = json.loads(line, object_pairs_hook=_reject_duplicate_keys)
                 except (ValueError, TypeError):
                     continue
                 if command == {"type": "shutdown"}:
-                    return False
-                if (isinstance(command, dict) and set(command) == {"type", "handle", "approved"}
-                        and command["type"] == "decision" and command["handle"] == handle
-                        and type(command["approved"]) is bool):
-                    return command["approved"]
-    return False
+                    return None
+                if (isinstance(command, dict) and command.get("type") == expected_type
+                        and command.get("handle") == handle):
+                    return command
+    return None
 
 
-def serve_one(connection, owner_stdin, owner_stdout, approval_seconds=APPROVAL_SECONDS):
-    """Relay one request and one decision; no capture backend exists here."""
+def _valid_owner_binding(value, kind, handle, request, session):
+    keys = {"type", "handle", "approved"}
+    if not isinstance(value, dict) or value.get("type") != kind or value.get("handle") != handle:
+        return False
+    if value.get("approved") is False:
+        return set(value) == keys
+    expected = keys | {"sessionId", "generation", "target", "targetRevision", "width", "height"}
+    return (value.get("approved") is True and set(value) == expected
+            and value["sessionId"] == session["sessionId"]
+            and type(value["generation"]) is int and value["generation"] == session["generation"]
+            and value["target"] == request["target"]
+            and type(value["targetRevision"]) is int and value["targetRevision"] >= 0
+            and type(value["width"]) is int and 0 < value["width"] <= 8192
+            and type(value["height"]) is int and 0 < value["height"] <= 8192
+            and value["width"] * value["height"] <= 16777216)
+
+
+def _backend_factory(target):
+    # The backend is loaded and instantiated only in the app-owned broker, after
+    # the UI approval and immediate pre-capture confirmation.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from server import Desktop
+    return Desktop(target)
+
+
+def _validated_png(image, width, height):
+    if not isinstance(image, dict) or set(image) != {"type", "mimeType", "data"}:
+        raise ValueError("invalid capture result")
+    if image["type"] != "image" or image["mimeType"] != "image/png" or not isinstance(image["data"], str):
+        raise ValueError("unsupported capture result")
+    data = base64.b64decode(image["data"], validate=True)
+    if (not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 24
+            or data[12:16] != b"IHDR" or len(data) > MAX_IMAGE_BYTES):
+        raise ValueError("invalid PNG capture")
+    png_width, png_height = struct.unpack(">II", data[16:24])
+    if (png_width != width or png_height != height or png_width <= 0 or png_height <= 0
+            or png_width > 8192 or png_height > 8192 or png_width * png_height > 16777216):
+        raise ValueError("capture dimensions changed")
+    return data
+
+
+def _send_image(connection, data, width, height):
+    chunks = (len(data) + IMAGE_CHUNK_BYTES - 1) // IMAGE_CHUNK_BYTES
+    _send_frame(connection, {"version": 1, "approved": True, "mimeType": "image/png",
+                             "width": width, "height": height, "totalBytes": len(data),
+                             "chunks": chunks})
+    for offset in range(0, len(data), IMAGE_CHUNK_BYTES):
+        connection.sendall(data[offset:offset + IMAGE_CHUNK_BYTES])
+
+
+def _set_request_live(connection, stdin, owner_stdout, handle, expected_type,
+                      request, session, binding, approval_deadline):
+    if time.monotonic() >= approval_deadline or not _live_connection(connection):
+        return False
+    owner_stdout.write(json.dumps({"type": expected_type, "handle": handle}, separators=(",", ":")) + "\n")
+    owner_stdout.flush()
+    command = _owner_message(stdin, connection, handle, expected_type + "_result",
+                             time.monotonic() + OWNER_CONFIRM_SECONDS)
+    return (_valid_owner_binding(command, expected_type + "_result", handle, request, session)
+            and command["approved"] is True
+            and all(command[key] == binding[key] for key in ("sessionId", "generation", "target",
+                "targetRevision", "width", "height"))
+            and time.monotonic() < approval_deadline and _live_connection(connection))
+
+
+def serve_one(connection, owner_stdin, owner_stdout, session,
+              approval_seconds=APPROVAL_SECONDS, capture_backend_factory=None):
+    """Route one explicit approval to the owner-side capture backend only."""
     handle = None
+    completed = False
     try:
         peer_uid, peer_pid = _peer_credentials(connection)
         request = _read_one(connection)
+        connection.setblocking(True)
+        connection.settimeout(5.0)
         handle = uuid.uuid4().hex + uuid.uuid4().hex[:11]
         expires_at = int(time.time() * 1000 + approval_seconds * 1000)
         owner_stdout.write(json.dumps({
@@ -194,30 +267,81 @@ def serve_one(connection, owner_stdin, owner_stdout, approval_seconds=APPROVAL_S
             "expiresAt": expires_at,
         }, separators=(",", ":")) + "\n")
         owner_stdout.flush()
-        decision = _decision_from_owner(
-            owner_stdin, connection, handle, time.monotonic() + approval_seconds
-        )
+        approval_deadline = time.monotonic() + approval_seconds
+        decision = _owner_message(owner_stdin, connection, handle, "decision", approval_deadline)
         if decision is None:
             owner_stdout.write(json.dumps({"type": "disconnected", "handle": handle}) + "\n")
             owner_stdout.flush()
-            approved = False
-        else:
-            approved = decision is True
-        _send_frame(connection, {"version": 1, "approved": approved})
-    except (OSError, ValueError, TypeError, PermissionError, ConnectionError):
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        if not _valid_owner_binding(decision, "decision", handle, request, session):
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        if decision["approved"] is not True:
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        binding = {key: decision[key] for key in ("sessionId", "generation", "target",
+                   "targetRevision", "width", "height")}
+        action_deadline = time.monotonic() + 25
+        if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
+                "before_capture", request, session, binding, action_deadline):
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        factory = capture_backend_factory or _backend_factory
+        backend = factory(request["target"])
+        geometry = getattr(backend, "geometry", None)
+        if (not isinstance(geometry, tuple) or len(geometry) < 4
+                or geometry[2] != binding["width"] or geometry[3] != binding["height"]):
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        if time.monotonic() >= action_deadline or not _live_connection(connection):
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        image = backend.capture()
+        data = _validated_png(image, binding["width"], binding["height"])
+        if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
+                "after_capture", request, session, binding, action_deadline):
+            _send_frame(connection, {"version": 1, "approved": False})
+            return
+        _send_image(connection, data, binding["width"], binding["height"])
+        completed = True
+    except (OSError, ValueError, TypeError, PermissionError, ConnectionError,
+            subprocess.SubprocessError, struct.error):
         try:
             _send_frame(connection, {"version": 1, "approved": False})
         except OSError:
             pass
     finally:
+        if handle is not None:
+            try:
+                owner_stdout.write(json.dumps({"type": "complete", "handle": handle,
+                                              "success": completed}, separators=(",", ":")) + "\n")
+                owner_stdout.flush()
+            except OSError:
+                pass
         connection.close()
 
 
-def run(socket_path, owner_stdin=None, owner_stdout=None, approval_seconds=APPROVAL_SECONDS):
+def _read_session(stdin):
+    line = stdin.readline(MAX_FRAME + 1)
+    if not line or len(line) > MAX_FRAME:
+        raise ValueError("missing app-owned session binding")
+    value = json.loads(line, object_pairs_hook=_reject_duplicate_keys)
+    if (not isinstance(value, dict) or set(value) != {"type", "sessionId", "generation"}
+            or value["type"] != "session" or not isinstance(value["sessionId"], str)
+            or not SESSION_ID.fullmatch(value["sessionId"])
+            or type(value["generation"]) is not int or value["generation"] <= 0):
+        raise ValueError("invalid app-owned session binding")
+    return {"sessionId": value["sessionId"], "generation": value["generation"]}
+
+
+def run(socket_path, owner_stdin=None, owner_stdout=None, approval_seconds=APPROVAL_SECONDS,
+        capture_backend_factory=None):
     owner_stdin = owner_stdin or sys.stdin
     owner_stdout = owner_stdout or sys.stdout
     if len(socket_path.encode()) >= 104:
         raise ValueError("consent socket path is too long")
+    session = _read_session(owner_stdin)
     _private_directory(socket_path)
     _prepare_stale_socket(socket_path)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -241,7 +365,8 @@ def run(socket_path, owner_stdin=None, owner_stdout=None, approval_seconds=APPRO
                     continue
                 if fd == listener.fileno() and flags & select.POLLIN:
                     connection, _address = listener.accept()
-                    serve_one(connection, owner_stdin, owner_stdout, approval_seconds)
+                    serve_one(connection, owner_stdin, owner_stdout, session,
+                              approval_seconds, capture_backend_factory)
     finally:
         listener.close()
         try:
@@ -257,6 +382,7 @@ def main(argv=None):
     parser.add_argument("--socket", default=None)
     options = parser.parse_args(argv)
     path = options.socket or runtime_socket_path()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     run(path)

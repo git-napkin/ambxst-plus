@@ -1,5 +1,6 @@
 """Headless stdio MCP -> private Unix socket -> fake approval/capture tests."""
 import json
+import base64
 import os
 from pathlib import Path
 import select
@@ -7,17 +8,18 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 from app_broker import runtime_socket_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-BROKER = Path(__file__).with_name("app_broker.py")
 FAKE_STDIO_SERVER = ROOT / "tests" / "local_mcp_fake_stdio_server.py"
+FAKE_BROKER = ROOT / "tests" / "local_mcp_fake_broker.py"
 SHORT_BROKER = ROOT / "tests" / "local_mcp_short_broker.py"
 ENV_PATH = {"PATH": os.defpath}
+SESSION_ID = "a" * 32
+SESSION_GENERATION = 7
 
 
 def read_line(process, timeout=3.0):
@@ -35,7 +37,7 @@ class AppBrokerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         os.chmod(self.temp.name, 0o700)
         self.socket_path = runtime_socket_path(self.temp.name)
-        self.owner = self._start_broker(BROKER)
+        self.owner = self._start_broker(FAKE_BROKER)
         self.assertEqual(read_line(self.owner), {"type": "ready"})
 
     def tearDown(self):
@@ -62,16 +64,21 @@ class AppBrokerTests(unittest.TestCase):
 
     def _start_broker(self, script, short=False):
         if short:
-            return subprocess.Popen(
+            process = subprocess.Popen(
                 [sys.executable, str(script), self.socket_path],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, bufsize=1, env={**ENV_PATH, "XDG_RUNTIME_DIR": self.temp.name},
             )
-        return subprocess.Popen(
-            [sys.executable, "-I", "-u", str(script), "--socket", self.socket_path],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, bufsize=1, env={**ENV_PATH, "XDG_RUNTIME_DIR": self.temp.name},
-        )
+        else:
+            process = subprocess.Popen(
+                [sys.executable, "-I", "-u", str(script), "--socket", self.socket_path],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, bufsize=1, env={**ENV_PATH, "XDG_RUNTIME_DIR": self.temp.name},
+            )
+        process.stdin.write(json.dumps({"type": "session", "sessionId": SESSION_ID,
+                                        "generation": SESSION_GENERATION}) + "\n")
+        process.stdin.flush()
+        return process
 
     def _start_mcp_server(self):
         return subprocess.Popen(
@@ -100,6 +107,24 @@ class AppBrokerTests(unittest.TestCase):
         client.stdin.flush()
         return client
 
+    def _owner_binding(self, message_type, event, approved=True, **overrides):
+        value = {"type": message_type, "handle": event["handle"], "approved": approved}
+        if approved:
+            value.update({
+                "sessionId": SESSION_ID,
+                "generation": SESSION_GENERATION,
+                "target": event["target"],
+                "targetRevision": 11,
+                "width": 2,
+                "height": 2,
+            })
+            value.update(overrides)
+        return value
+
+    def _owner_write(self, value):
+        self.owner.stdin.write(json.dumps(value) + "\n")
+        self.owner.stdin.flush()
+
     def _read_request_event(self):
         event = read_line(self.owner)
         self.assertEqual(event["type"], "request")
@@ -110,12 +135,17 @@ class AppBrokerTests(unittest.TestCase):
         return event
 
     def _respond(self, event, approved):
-        self.owner.stdin.write(json.dumps({
-            "type": "decision", "handle": event["handle"], "approved": approved,
-        }) + "\n")
-        self.owner.stdin.flush()
+        self._owner_write(self._owner_binding("decision", event, approved))
 
-    def test_stdio_call_crosses_private_socket_and_reaches_fake_capture(self):
+    def _authorize_capture_stages(self, event):
+        before = read_line(self.owner)
+        self.assertEqual(before, {"type": "before_capture", "handle": event["handle"]})
+        self._owner_write(self._owner_binding("before_capture_result", event))
+        after = read_line(self.owner)
+        self.assertEqual(after, {"type": "after_capture", "handle": event["handle"]})
+        self._owner_write(self._owner_binding("after_capture_result", event))
+
+    def test_stdio_call_crosses_private_socket_and_app_owner_returns_fake_image(self):
         mode = os.stat(self.socket_path).st_mode & 0o777
         self.assertEqual(mode, 0o600)
         self.assertEqual(os.stat(Path(self.socket_path).parent).st_mode & 0o777, 0o700)
@@ -124,15 +154,47 @@ class AppBrokerTests(unittest.TestCase):
             event = self._read_request_event()
             self.assertEqual(event["peerPid"], client.pid)
             self._respond(event, True)
+            self._authorize_capture_stages(event)
             response = read_line(client)
             self.assertEqual(response["id"], 2)
             image = response["result"]["content"][0]
             self.assertEqual(image["type"], "image")
-            self.assertEqual(image["data"], "ZmFrZTpEUC10ZXN0")
+            self.assertTrue(image["data"].startswith("iVBORw0KGgo"))
+            image_bytes = base64.b64decode(image["data"])
+            self.assertGreater(len(image_bytes), 48 * 1024)
+            self.assertEqual(image_bytes[12:16], b"IHDR")
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": True})
         finally:
             client.terminate()
             client.wait(timeout=2)
             self._close_process(client)
+
+    def test_approval_is_single_connection_and_not_reused(self):
+        first = self._start_capture_call()
+        second = None
+        try:
+            event1 = self._read_request_event()
+            self._respond(event1, True)
+            self._authorize_capture_stages(event1)
+            image_reply = read_line(first)
+            self.assertEqual(image_reply["result"]["content"][0]["type"], "image")
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event1["handle"], "success": True})
+
+            second = self._start_capture_call()
+            event2 = self._read_request_event()
+            self.assertNotEqual(event2["handle"], event1["handle"])
+            self._respond(event2, False)
+            denied = read_line(second)
+            self.assertTrue(denied["result"]["isError"])
+        finally:
+            for process in (first, second):
+                if process:
+                    if process.poll() is None:
+                        process.terminate()
+                        process.wait(timeout=2)
+                    self._close_process(process)
 
     def test_denial_returns_tool_error_without_fake_capture(self):
         client = self._start_capture_call()
@@ -190,6 +252,54 @@ class AppBrokerTests(unittest.TestCase):
         client.send(b'{"version":1,"action":"capture_named_output","target":"DP-test","target":"DP-2"}')
         self.assertEqual(json.loads(client.recv(128)), {"version": 1, "approved": False})
         client.close()
+
+    def test_stale_generation_is_rejected_before_app_backend_stage(self):
+        client = self._start_capture_call()
+        try:
+            event = self._read_request_event()
+            self._owner_write(self._owner_binding("decision", event, generation=SESSION_GENERATION + 1))
+            response = read_line(client)
+            self.assertTrue(response["result"]["isError"])
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": False})
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_owner_lock_at_pre_capture_check_denies_without_returning_image(self):
+        client = self._start_capture_call()
+        try:
+            event = self._read_request_event()
+            self._respond(event, True)
+            self.assertEqual(read_line(self.owner),
+                             {"type": "before_capture", "handle": event["handle"]})
+            self._owner_write(self._owner_binding("before_capture_result", event, approved=False))
+            response = read_line(client)
+            self.assertTrue(response["result"]["isError"])
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_stale_owner_state_after_fake_capture_suppresses_result(self):
+        client = self._start_capture_call()
+        try:
+            event = self._read_request_event()
+            self._respond(event, True)
+            before = read_line(self.owner)
+            self.assertEqual(before["type"], "before_capture")
+            self._owner_write(self._owner_binding("before_capture_result", event))
+            after = read_line(self.owner)
+            self.assertEqual(after["type"], "after_capture")
+            self._owner_write(self._owner_binding("after_capture_result", event,
+                                                  approved=False))
+            response = read_line(client)
+            self.assertTrue(response["result"]["isError"])
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
 
 
 if __name__ == "__main__":

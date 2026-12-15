@@ -31,6 +31,11 @@ QtObject {
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
     signal fakeCaptureApproved(var request)
+    signal captureApproved(var request)
+
+    function _captureAction(action) {
+        return action === "fake.capture_named_output" || action === "capture.named_output";
+    }
 
     function _opaqueHandle(value) {
         return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -47,7 +52,7 @@ QtObject {
             && Number.isInteger(current.targetRevision)
             && current.targetRevision === request.targetRevision
             && current.generation === request.generation
-            && (request.action !== "fake.capture_named_output"
+            && (!_captureAction(request.action)
                 || (_validOutputGeometry(current.outputGeometry)
                     && MonitorGeometry.captureDimensionsMatch(current.outputGeometry,
                         request.geometry.width, request.geometry.height)));
@@ -74,7 +79,7 @@ QtObject {
             return false;
         const expectedKeys = ["handle", "connectionId", "peerUid", "peerPid", "action",
             "target", "targetRevision", "expiresAt"];
-        expectedKeys.push(payload.action === "fake.capture_named_output" ? "geometry" : "value");
+        expectedKeys.push(_captureAction(payload.action) ? "geometry" : "value");
         if (Object.keys(payload).length !== expectedKeys.length
                 || expectedKeys.some(key => !Object.prototype.hasOwnProperty.call(payload, key)))
             return false;
@@ -83,10 +88,10 @@ QtObject {
                 || usedHandles[payload.handle] || usedConnections[payload.connectionId]
                 || !Number.isInteger(payload.peerUid) || payload.peerUid < 0
                 || !Number.isInteger(payload.peerPid) || payload.peerPid <= 0
-                || !["fake.set_brightness", "fake.capture_named_output"].includes(payload.action)
+                || !["fake.set_brightness", "fake.capture_named_output", "capture.named_output"].includes(payload.action)
                 || (payload.action === "fake.set_brightness"
                     && (!Number.isInteger(payload.value) || payload.value < 10 || payload.value > 100))
-                || (payload.action === "fake.capture_named_output"
+                || (_captureAction(payload.action)
                     && (!_validGeometry(payload.geometry)
                         || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
                 || typeof payload.target !== "string" || !payload.target
@@ -107,7 +112,7 @@ QtObject {
                 || typeof current.sessionId !== "string" || !current.sessionId
                 || !Number.isInteger(current.generation))
             return false;
-        if (payload.action === "fake.capture_named_output"
+        if (_captureAction(payload.action)
                 && (!_validOutputGeometry(current.outputGeometry)
                     || !MonitorGeometry.captureDimensionsMatch(current.outputGeometry,
                         payload.geometry.width, payload.geometry.height)))
@@ -122,7 +127,7 @@ QtObject {
                 + ", PID " + payload.peerPid + ")",
             action: payload.action,
             value: payload.value,
-            geometry: payload.action === "fake.capture_named_output"
+            geometry: _captureAction(payload.action)
                 ? { width: payload.geometry.width, height: payload.geometry.height } : null,
             target: current.target,
             targetRevision: current.targetRevision,
@@ -197,6 +202,8 @@ QtObject {
         if (approved === true) {
             if (request.action === "fake.capture_named_output")
                 fakeCaptureApproved(request);
+            else if (request.action === "capture.named_output")
+                captureApproved(request);
             else
                 fakeActionApproved(request);
         }

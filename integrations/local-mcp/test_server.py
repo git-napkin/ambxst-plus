@@ -53,28 +53,21 @@ class Protocol(unittest.TestCase):
         desktop.capture.assert_called_once_with()
         self.assertEqual(responses[-1]["result"]["content"][0]["type"], "image")
 
-    def test_app_consent_mode_uses_one_named_output_and_fake_backend_only(self):
+    def test_app_consent_mode_returns_owner_authorized_image(self):
         class Approval:
             def __init__(self, approved):
                 self.approved = approved
                 self.targets = []
 
-            def approve_capture(self, target):
+            def capture_named_output(self, target):
                 self.targets.append(target)
-                return self.approved
-
-        class FakeCapture:
-            def __init__(self):
-                self.targets = []
-
-            def capture(self, target):
-                self.targets.append(target)
+                if not self.approved:
+                    raise ValueError("denied")
                 return {"type": "image", "mimeType": "image/png", "data": "ZmFrZQ=="}
 
         approval = Approval(True)
-        fake = FakeCapture()
         responses = exchange(server.Server(
-            capture=True, app_consent_client=approval, app_capture_backend=fake
+            capture=True, app_consent_client=approval
         ), [
             {"id": 2, "method": "tools/list"},
             call("capture", output="DP-1"),
@@ -88,16 +81,13 @@ class Protocol(unittest.TestCase):
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertTrue(responses[4]["result"]["isError"])
         self.assertEqual(approval.targets, ["DP-1"])
-        self.assertEqual(fake.targets, ["DP-1"])
 
-    def test_app_consent_denial_never_calls_fake_capture(self):
+    def test_app_consent_denial_returns_tool_error(self):
         approval = Mock()
-        approval.approve_capture.return_value = False
-        capture = Mock()
-        response = exchange(server.Server(capture=True,
-            app_consent_client=approval, app_capture_backend=capture), [call("capture", output="DP-1")])
+        approval.capture_named_output.side_effect = ValueError("denied")
+        response = exchange(server.Server(capture=True, app_consent_client=approval),
+                            [call("capture", output="DP-1")])
         self.assertTrue(response[-1]["result"]["isError"])
-        capture.capture.assert_not_called()
 
     def test_app_consent_cli_does_not_construct_desktop_backend(self):
         captured = {}

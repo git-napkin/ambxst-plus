@@ -16,7 +16,10 @@ Singleton {
     property bool brokerReady: false
     property string sessionId: ""
     property int generation: 0
+    property int nextTargetRevision: 1
+    property var outputRevisionEntries: []
     property string brokerScript: Qt.resolvedUrl("../../integrations/local-mcp/app_broker.py").toString().replace("file://", "")
+    property var brokerBindings: ({})
 
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
@@ -45,12 +48,19 @@ Singleton {
         clearEnvironment: true
         environment: ({
             "PATH": Quickshell.env("PATH") || "/usr/bin:/bin",
-            "XDG_RUNTIME_DIR": Quickshell.env("XDG_RUNTIME_DIR") || ""
+            "XDG_RUNTIME_DIR": Quickshell.env("XDG_RUNTIME_DIR") || "",
+            "WAYLAND_DISPLAY": Quickshell.env("WAYLAND_DISPLAY") || "",
+            "HYPRLAND_INSTANCE_SIGNATURE": Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || ""
         })
+        onStarted: {
+            broker.write(JSON.stringify({ type: "session", sessionId: root.sessionId,
+                generation: root.generation }) + "\n");
+        }
         stdout: SplitParser {
             onRead: line => root.handleBrokerLine(line)
         }
         onExited: exitCode => {
+            root.shutdownTimer.stop();
             root.brokerReady = false;
             if (root.sessionActive) {
                 root.stopSession();
@@ -76,7 +86,8 @@ Singleton {
     }
 
     function receiveBrokerRequest(payload) {
-        if (!sessionActive || !brokerReady || !payload || payload.type !== "request")
+        if (!sessionActive || !brokerReady || !payload || payload.type !== "request"
+                || payload.action !== "capture_named_output")
             return false;
         const context = currentContext(payload.target);
         if (!context)
@@ -86,13 +97,63 @@ Singleton {
             connectionId: payload.connectionId,
             peerUid: payload.peerUid,
             peerPid: payload.peerPid,
-            action: "fake.capture_named_output",
+            action: "capture.named_output",
             target: payload.target,
             targetRevision: context.targetRevision,
             expiresAt: payload.expiresAt,
             geometry: { width: context.outputGeometry.captureWidth,
                 height: context.outputGeometry.captureHeight }
+        }) && rememberBrokerBinding(controller.pendingRequest);
+    }
+
+    function rememberBrokerBinding(request) {
+        if (!request)
+            return false;
+        brokerBindings = Object.assign({}, brokerBindings, {
+            [request.handle]: {
+                handle: request.handle,
+                sessionId: request.appSessionId,
+                generation: request.generation,
+                target: request.target,
+                targetRevision: request.targetRevision,
+                width: request.geometry.width,
+                height: request.geometry.height,
+                expiresAt: request.expiresAt,
+                phase: "pending"
+            }
         });
+        return true;
+    }
+
+    function removeBrokerBinding(handle) {
+        if (!brokerBindings[handle])
+            return;
+        const next = Object.assign({}, brokerBindings);
+        delete next[handle];
+        brokerBindings = next;
+    }
+
+    function bindingMatchesCurrent(binding) {
+        if (!binding || !sessionActive || !brokerReady
+                || GlobalStates.lockscreenVisible || Date.now() >= binding.expiresAt)
+            return false;
+        const current = currentContext(binding.target);
+        return !!current && current.locked === false
+            && current.sessionId === binding.sessionId
+            && current.generation === binding.generation
+            && current.target === binding.target
+            && current.targetRevision === binding.targetRevision
+            && current.outputGeometry.captureWidth === binding.width
+            && current.outputGeometry.captureHeight === binding.height;
+    }
+
+    function bindingMessage(type, binding, approved) {
+        if (!approved)
+            return { type: type, handle: binding.handle, approved: false };
+        return { type: type, handle: binding.handle, approved: true,
+            sessionId: binding.sessionId, generation: binding.generation,
+            target: binding.target, targetRevision: binding.targetRevision,
+            width: binding.width, height: binding.height };
     }
 
     function currentContext(target) {
@@ -111,10 +172,22 @@ Singleton {
             const height = Number(descriptor.captureHeight || descriptor.height || screen.height);
             if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
                 return null;
-            const revisionText = [screen.name, width, height, screen.devicePixelRatio || 1].join(":");
+            const geometryKey = JSON.stringify([screen.name, width, height, descriptor.x,
+                descriptor.y, descriptor.scale, descriptor.transform, descriptor.logicalWidth,
+                descriptor.logicalHeight]);
             let revision = 0;
-            for (let j = 0; j < revisionText.length; j++)
-                revision = ((revision * 31) + revisionText.charCodeAt(j)) >>> 0;
+            for (let j = 0; j < outputRevisionEntries.length; j++) {
+                if (outputRevisionEntries[j].target === screen.name) {
+                    if (outputRevisionEntries[j].key === geometryKey)
+                        revision = outputRevisionEntries[j].revision;
+                    break;
+                }
+            }
+            if (!revision) {
+                revision = nextTargetRevision++;
+                outputRevisionEntries = outputRevisionEntries.filter(entry => entry.target !== screen.name)
+                    .concat([{ target: screen.name, key: geometryKey, revision: revision }]);
+            }
             return { locked: false, sessionId: appSessionId, generation: generationSnapshot,
                 target: screen.name, targetRevision: revision,
                 outputGeometry: { captureWidth: width, captureHeight: height } };
@@ -123,10 +196,12 @@ Singleton {
     }
 
     function startSession() {
-        if (sessionActive || GlobalStates.lockscreenVisible)
+        if (sessionActive || broker.running || shutdownTimer.running || GlobalStates.lockscreenVisible)
             return false;
         generation++;
         sessionId = Qt.createUuid().replace(/[{}-]/g, "");
+        nextTargetRevision = 1;
+        outputRevisionEntries = [];
         controller.enabled = true;
         sessionActive = true;
         brokerReady = false;
@@ -143,6 +218,8 @@ Singleton {
         brokerReady = false;
         generation++;
         sessionId = "";
+        outputRevisionEntries = [];
+        brokerBindings = ({});
         if (broker.running) {
             broker.write('{"type":"shutdown"}\n');
             shutdownTimer.restart();
@@ -158,8 +235,22 @@ Singleton {
         } else if (message.type === "request") {
             if (!receiveBrokerRequest(message))
                 broker.write(JSON.stringify({ type: "decision", handle: message.handle, approved: false }) + "\n");
+        } else if (message.type === "before_capture" || message.type === "after_capture") {
+            const binding = brokerBindings[message.handle];
+            const expectedPhase = message.type === "before_capture" ? "approved" : "capturing";
+            const approved = !!binding && binding.phase === expectedPhase
+                && bindingMatchesCurrent(binding);
+            if (approved)
+                binding.phase = message.type === "before_capture" ? "capturing" : "complete";
+            broker.write(JSON.stringify(bindingMessage(message.type + "_result",
+                binding || { handle: message.handle }, approved)) + "\n");
+            if (!approved)
+                removeBrokerBinding(message.handle);
         } else if (message.type === "disconnected") {
             controller.connectionClosed(message.handle);
+            removeBrokerBinding(message.handle);
+        } else if (message.type === "complete") {
+            removeBrokerBinding(message.handle);
         }
     }
 
@@ -193,8 +284,19 @@ Singleton {
     Connections {
         target: root
         function onBrokerDecision(handle, approved) {
-            if (broker.running)
-                broker.write(JSON.stringify({ type: "decision", handle: handle, approved: approved }) + "\n");
+            if (!broker.running)
+                return;
+            const binding = brokerBindings[handle];
+            if (!binding) {
+                broker.write(JSON.stringify({ type: "decision", handle: handle, approved: false }) + "\n");
+                return;
+            }
+            const currentApproval = approved === true && bindingMatchesCurrent(binding);
+            if (currentApproval)
+                binding.phase = "approved";
+            broker.write(JSON.stringify(bindingMessage("decision", binding, currentApproval)) + "\n");
+            if (!currentApproval)
+                removeBrokerBinding(handle);
         }
     }
 }

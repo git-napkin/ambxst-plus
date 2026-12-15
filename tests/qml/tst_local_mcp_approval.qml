@@ -67,12 +67,21 @@ TestCase {
         signalName: "brokerDecision"
     }
 
+    SignalSpy {
+        id: captureApprovalSpy
+        target: consent
+        signalName: "captureApproved"
+    }
+
     Connections {
         target: consent
         function onFakeActionApproved(request) {
             fakeBackend.apply(request);
         }
         function onFakeCaptureApproved(request) {
+            fakeBackend.capture(request);
+        }
+        function onCaptureApproved(request) {
             fakeBackend.capture(request);
         }
     }
@@ -86,6 +95,7 @@ TestCase {
         fakeBackend.actions = [];
         fakeBackend.captures = [];
         decisionSpy.clear();
+        captureApprovalSpy.clear();
         fakeNow = 100000;
         appContext = ({
             sessionId: "app-session-test",
@@ -116,6 +126,12 @@ TestCase {
         request.action = "fake.capture_named_output";
         delete request.value;
         request.geometry = { width: 1920, height: 1080 };
+        return request;
+    }
+
+    function appCaptureRequest(handle, connectionId, expiresAt) {
+        const request = captureRequest(handle, connectionId, expiresAt);
+        request.action = "capture.named_output";
         return request;
     }
 
@@ -163,6 +179,37 @@ TestCase {
         compare(fakeBackend.captures[0].width, 1920)
         compare(fakeBackend.captures[0].height, 1080)
         compare(fakeBackend.captures[0].result, "fake-image-bytes")
+    }
+
+    function test_appOwnedCaptureActionIsDispatchedOnlyAfterApproval() {
+        verify(consent.receiveBrokerRequest(appCaptureRequest()))
+        tryCompare(card, "visible", true)
+        compare(card.request.action, "capture.named_output")
+        verify(card.approveRequest())
+
+        compare(captureApprovalSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], true)
+        compare(fakeBackend.captures.length, 1)
+        compare(fakeBackend.captures[0].output, "DP-test")
+        compare(fakeBackend.captures[0].width, 1920)
+        compare(fakeBackend.captures[0].height, 1080)
+    }
+
+    function test_appOwnedCaptureRechecksLockAndGenerationBeforeDispatch() {
+        verify(consent.receiveBrokerRequest(appCaptureRequest()))
+        appContext.locked = true
+        verify(!card.approveRequest())
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(captureApprovalSpy.count, 0)
+        compare(fakeBackend.captures.length, 0)
+
+        appContext.locked = false
+        verify(consent.receiveBrokerRequest(appCaptureRequest("C".repeat(43), "D".repeat(43))))
+        appContext.generation += 1
+        verify(!card.approveRequest())
+        compare(decisionSpy.signalArguments[1][1], false)
+        compare(captureApprovalSpy.count, 0)
+        compare(fakeBackend.captures.length, 0)
     }
 
     function test_deniedNamedOutputCaptureHasNoFakeCapture() {

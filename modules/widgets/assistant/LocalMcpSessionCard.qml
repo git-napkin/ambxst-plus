@@ -34,9 +34,9 @@ StyledRect {
             Layout.fillWidth: true
             text: LocalMcpConsent.sessionActive
                 ? (LocalMcpConsent.brokerReady
-                    ? qsTr("Session active. Each named-output capture request needs approval here. Capture is disabled.")
+                    ? qsTr("Session active. Each capture needs approval here. Any process under your user may request consent; the UID/PID label does not identify its executable.")
                     : qsTr("Starting private local broker…"))
-                : qsTr("Starts a private local socket for an external stdio MCP client. Off by default.")
+                : qsTr("Starts a private local socket for an external stdio MCP client. Off by default. Same-user processes are not isolated by socket permissions.")
             color: Colors.outline
             font.family: Config.theme.font
             font.pixelSize: Styling.fontSize(-2)

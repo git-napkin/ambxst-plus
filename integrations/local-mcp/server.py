@@ -18,6 +18,8 @@ VERSION = Path(__file__).resolve().parents[2] / "version"
 SUPPORTED = ("2025-11-25", "2025-06-18")
 LIMIT = 4 * 1024 * 1024
 MAX_CONSENT_FRAME = 4096
+MAX_CONSENT_IMAGE_BYTES = 4 * 1024 * 1024
+CONSENT_IMAGE_CHUNK_BYTES = 48 * 1024
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 
 from app_broker import runtime_socket_path
@@ -98,11 +100,11 @@ class Desktop:
 class ConsentClient:
     """Ask the app-owned broker for one visible approval; no credentials sent."""
 
-    def __init__(self, socket_path=None, timeout=35):
+    def __init__(self, socket_path=None, timeout=60):
         self.socket_path = socket_path or runtime_socket_path()
         self.timeout = timeout
 
-    def approve_capture(self, output):
+    def capture_named_output(self, output):
         require(isinstance(output, str) and OUTPUT_NAME.fullmatch(output))
         payload = json.dumps({
             "version": 1, "action": "capture_named_output", "target": output
@@ -113,12 +115,38 @@ class ConsentClient:
             connection.connect(self.socket_path)
             connection.sendall(payload)
             response, _ancillary, flags, _address = connection.recvmsg(MAX_CONSENT_FRAME + 1)
-        require(not flags & socket.MSG_TRUNC and len(response) <= MAX_CONSENT_FRAME)
-        result = json.loads(response, parse_constant=lambda _value: require(False))
-        require(isinstance(result, dict) and set(result) == {"version", "approved"}
-                and type(result["version"]) is int and result["version"] == 1
-                and type(result["approved"]) is bool)
-        return result["approved"]
+            require(not flags & socket.MSG_TRUNC and len(response) <= MAX_CONSENT_FRAME)
+            result = json.loads(response, parse_constant=lambda _value: require(False))
+            require(isinstance(result, dict) and type(result.get("version")) is int
+                    and result["version"] == 1 and type(result.get("approved")) is bool)
+            if not result["approved"]:
+                require(set(result) == {"version", "approved"})
+                raise ValueError("capture was denied or unavailable")
+            require(set(result) == {"version", "approved", "mimeType", "width", "height",
+                                    "totalBytes", "chunks"}
+                    and result["mimeType"] == "image/png"
+                    and type(result["width"]) is int and 0 < result["width"] <= 8192
+                    and type(result["height"]) is int and 0 < result["height"] <= 8192
+                    and result["width"] * result["height"] <= 16777216
+                    and type(result["totalBytes"]) is int
+                    and 24 <= result["totalBytes"] <= MAX_CONSENT_IMAGE_BYTES
+                    and type(result["chunks"]) is int
+                    and result["chunks"] == (result["totalBytes"] + CONSENT_IMAGE_CHUNK_BYTES - 1)
+                        // CONSENT_IMAGE_CHUNK_BYTES)
+            data = bytearray()
+            while len(data) < result["totalBytes"]:
+                chunk, _ancillary, flags, _address = connection.recvmsg(CONSENT_IMAGE_CHUNK_BYTES + 1)
+                require(not flags & socket.MSG_TRUNC and chunk
+                        and len(chunk) <= CONSENT_IMAGE_CHUNK_BYTES
+                        and len(data) + len(chunk) <= result["totalBytes"])
+                expected_size = min(CONSENT_IMAGE_CHUNK_BYTES, result["totalBytes"] - len(data))
+                require(len(chunk) == expected_size)
+                data.extend(chunk)
+        image = bytes(data)
+        require(image.startswith(b"\x89PNG\r\n\x1a\n") and image[12:16] == b"IHDR"
+                and struct.unpack(">II", image[16:24]) == (result["width"], result["height"]))
+        return {"type": "image", "mimeType": "image/png",
+                "data": base64.b64encode(image).decode("ascii")}
 
 
 def message(value):
@@ -133,11 +161,9 @@ def tool(name, description, props=None):
 
 
 class Server:
-    def __init__(self, desktop=None, capture=False, app_consent_client=None,
-                 app_capture_backend=None):
+    def __init__(self, desktop=None, capture=False, app_consent_client=None):
         self.desktop = desktop
         self.app_consent_client = app_consent_client
-        self.app_capture_backend = app_capture_backend
         self.phase = "new"
         self.tools = [tool("version", "Read the installed source version.")]
         if capture:
@@ -176,11 +202,8 @@ class Server:
                 result = self.desktop.brightness(args["percent"])
             elif name == "capture" and self.app_consent_client:
                 require(set(args) == {"output"} and isinstance(args["output"], str)
-                        and OUTPUT_NAME.fullmatch(args["output"])
-                        and self.app_consent_client.approve_capture(args["output"]))
-                if self.app_capture_backend is None:
-                    return {"content": [message("Capture backend is disabled")], "isError": True}
-                result = self.app_capture_backend.capture(args["output"])
+                        and OUTPUT_NAME.fullmatch(args["output"]))
+                result = self.app_consent_client.capture_named_output(args["output"])
             else:
                 require(not args)
                 result = (message(VERSION.read_text().strip()) if name == "version"
