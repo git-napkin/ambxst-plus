@@ -97,7 +97,8 @@ def _channel_open(connection, pidfd):
     return True
 
 
-def serve_one(connection, expected_peer_pid, app_context, approve, backend, clock=time.monotonic):
+def serve_one(connection, expected_peer_pid, app_context, approve, backend,
+              clock=time.monotonic, close_fd=os.close):
     """Accept one local connection, request visible approval, then call a fake backend.
 
     expected_peer_pid must come from the app's own child-process handle, never
@@ -171,7 +172,7 @@ def serve_one(connection, expected_peer_pid, app_context, approve, backend, cloc
             response = {"ok": False}
         if pidfd is not None:
             try:
-                os.close(pidfd)
+                close_fd(pidfd)
             except OSError:
                 pass
         try:
