@@ -96,7 +96,10 @@ Singleton {
                 origin_y: monitor?.y ?? s.y,
                 width: s.width,
                 height: s.height,
-                scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio),\n                transform: monitor?.transform ?? 0,\n                captureWidth: Math.round((monitor?.width ?? s.width) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),\n                captureHeight: Math.round((monitor?.height ?? s.height) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
+                scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio),
+                transform: monitor?.transform ?? 0,
+                captureWidth: Math.round((monitor?.width ?? s.width) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),
+                captureHeight: Math.round((monitor?.height ?? s.height) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
             });
         }
         return out;
@@ -550,7 +553,9 @@ Singleton {
             Quickshell.execDetached(["rm", "-f", path]);
             return;
         }
-        Quickshell.execDetached(["sh", "-c", "umask 077; printf %s " + root.shellQuote(root._disabledMice.join("\n") + "\n") + " > " + root.shellQuote(path)]);
+        Quickshell.execDetached(["sh", "-c", "umask 077; printf %s " + root.shellQuote(root._disabledMice.join("
+") + "
+") + " > " + root.shellQuote(path)]);
     }
 
     function shellQuote(value) {
@@ -820,7 +825,9 @@ Singleton {
             const at = win.at || [0, 0];
             const size = win.size || [0, 0];
             const crop = MonitorGeometry.cropRect(at[0], at[1], size[0], size[1], {
-                logicalWidth: mon.width, logicalHeight: mon.height, scale: mon.scale,\n                transform: mon.transform, captureWidth: Math.round((Number(mon.transform) % 2 === 1 ? mon.height : mon.width) * mon.scale),\n                captureHeight: Math.round((Number(mon.transform) % 2 === 1 ? mon.width : mon.height) * mon.scale)
+                logicalWidth: mon.width, logicalHeight: mon.height, scale: mon.scale,
+                transform: mon.transform, captureWidth: Math.round((Number(mon.transform) % 2 === 1 ? mon.height : mon.width) * mon.scale),
+                captureHeight: Math.round((Number(mon.transform) % 2 === 1 ? mon.width : mon.height) * mon.scale)
             }, mon.origin_x, mon.origin_y);
             opts.window_off_screen = !crop;
             if (crop) {
@@ -1070,7 +1077,8 @@ Singleton {
         onExited: () => {
             Qt.callLater(() => {
                 const text = (recoverProc.stdout && recoverProc.stdout.text) || "";
-                const names = text.split("\n");
+                const names = text.split("
+");
                 for (let i = 0; i < names.length; i++) {
                     const name = String(names[i] || "").trim();
                     if (name)
@@ -1240,7 +1248,9 @@ Singleton {
     Process {
         id: focusVerifyProc
         running: false
-        command: ["sh", "-c", "hyprctl -j activewindow; printf '\\n__AX_SPLIT__\\n'; hyprctl -j monitors"]
+        command: ["sh", "-c", "hyprctl -j activewindow; printf '\
+__AX_SPLIT__\
+'; hyprctl -j monitors"]
         stdout: StdioCollector {}
         onExited: () => {
             Qt.callLater(() => {
