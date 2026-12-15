@@ -96,7 +96,7 @@ Singleton {
                 origin_y: monitor?.y ?? s.y,
                 width: s.width,
                 height: s.height,
-                scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)
+                scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio),\n                transform: monitor?.transform ?? 0,\n                captureWidth: Math.round((monitor?.width ?? s.width) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),\n                captureHeight: Math.round((monitor?.height ?? s.height) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
             });
         }
         return out;
@@ -820,7 +820,7 @@ Singleton {
             const at = win.at || [0, 0];
             const size = win.size || [0, 0];
             const crop = MonitorGeometry.cropRect(at[0], at[1], size[0], size[1], {
-                logicalWidth: mon.width, logicalHeight: mon.height, scale: mon.scale
+                logicalWidth: mon.width, logicalHeight: mon.height, scale: mon.scale,\n                transform: mon.transform, captureWidth: Math.round((Number(mon.transform) % 2 === 1 ? mon.height : mon.width) * mon.scale),\n                captureHeight: Math.round((Number(mon.transform) % 2 === 1 ? mon.width : mon.height) * mon.scale)
             }, mon.origin_x, mon.origin_y);
             opts.window_off_screen = !crop;
             if (crop) {

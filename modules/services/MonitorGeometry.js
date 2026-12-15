@@ -59,11 +59,42 @@ function cropRect(x, y, width, height, monitor, originX, originY) {
     const localX = x - (originX !== null && originX !== undefined ? originX : monitor.x);
     const localY = y - (originY !== null && originY !== undefined ? originY : monitor.y);
     const size = logicalSize(monitor);
-    const left = Math.max(0, Math.round(localX * scale));
-    const top = Math.max(0, Math.round(localY * scale));
-    const right = Math.round(Math.min(size.width, localX + width) * scale);
-    const bottom = Math.round(Math.min(size.height, localY + height) * scale);
-    if (right <= left || bottom <= top)
+    const x0 = Math.max(0, localX);
+    const y0 = Math.max(0, localY);
+    const x1 = Math.min(size.width, localX + width);
+    const y1 = Math.min(size.height, localY + height);
+    if (x1 <= x0 || y1 <= y0)
+        return null;
+
+    const transform = Number(monitor?.transform || 0);
+    const physicalWidth = Number(monitor?.captureWidth) || Math.round(size.width * scale);
+    const physicalHeight = Number(monitor?.captureHeight) || Math.round(size.height * scale);
+    let left;
+    let top;
+    let right;
+    let bottom;
+    if (transform === 1) {
+        left = Math.round(y0 * scale);
+        right = Math.round(y1 * scale);
+        top = physicalHeight - Math.round(x1 * scale);
+        bottom = physicalHeight - Math.round(x0 * scale);
+    } else if (transform === 2) {
+        left = physicalWidth - Math.round(x1 * scale);
+        right = physicalWidth - Math.round(x0 * scale);
+        top = physicalHeight - Math.round(y1 * scale);
+        bottom = physicalHeight - Math.round(y0 * scale);
+    } else if (transform === 3) {
+        left = physicalWidth - Math.round(y1 * scale);
+        right = physicalWidth - Math.round(y0 * scale);
+        top = Math.round(x0 * scale);
+        bottom = Math.round(x1 * scale);
+    } else {
+        left = Math.round(x0 * scale);
+        right = Math.round(x1 * scale);
+        top = Math.round(y0 * scale);
+        bottom = Math.round(y1 * scale);
+    }
+    if (right <= left || bottom <= top || left < 0 || top < 0 || right > physicalWidth || bottom > physicalHeight)
         return null;
     return { x: left, y: top, width: right - left, height: bottom - top };
 }

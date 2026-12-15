@@ -53,14 +53,30 @@ const monitors = [
 assert.equal(api.monitorForRegion(monitors, 120, 90, "HDMI-A-1").id, "right");
 assert.equal(api.monitorForRegion(monitors, -400, 250, "").id, "left");
 assert.deepEqual(
-    JSON.parse(JSON.stringify(api.cropRect(120, 90, 101, 51, monitors[1], 100, 50))),
-    { x: 25, y: 50, width: 126, height: 64 }
+    JSON.parse(JSON.stringify(api.cropRect(120, 90, 101, 51, {
+        ...monitors[1], captureWidth: 3200, captureHeight: 1800
+    }, 100, 50))),
+    { x: 50, y: 1649, width: 64, height: 126 }
+);
+// grim -s 1.25 on a rotated 1280x720 output returns a 1600x900 image.
+// Map logical rotated coordinates back into that unrotated capture buffer.
+const rotatedCapture = {
+    x: 0, y: 0, logicalWidth: 1024, logicalHeight: 576,
+    scale: 1.25, transform: 1, captureWidth: 1600, captureHeight: 900
+};
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.cropRect(0, 0, 576, 1024, rotatedCapture, 0, 0))),
+    { x: 0, y: 180, width: 1280, height: 720 }
+);
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.cropRect(0, 0, 100, 100, rotatedCapture, 0, 0))),
+    { x: 0, y: 775, width: 125, height: 125 }
 );
 
 assert.equal(api.monitorForRegion(monitors, 0, 0, "removed"), null);
 assert.equal(api.cropRect(-200, 10, 100, 100, monitors[1], 0, 0), null);
 assert.deepEqual(JSON.parse(JSON.stringify(api.cropRect(-10, -4, 30, 20, monitors[1], 0, 0))),
-    { x: 0, y: 0, width: 25, height: 20 });
+    { x: 0, y: 2535, width: 20, height: 25 });
 
 // Two same-app windows resolve by compositor address first and exact title
 // second; ambiguous title-only candidates fail closed instead of showing the
