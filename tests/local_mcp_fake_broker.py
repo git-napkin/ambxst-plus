@@ -3,6 +3,8 @@ import base64
 import binascii
 import struct
 import sys
+import os
+import time
 import zlib
 from pathlib import Path
 
@@ -26,10 +28,18 @@ def fake_png(width=2, height=2):
 
 
 class FakeBackend:
-    def __init__(self, _target):
+    def __init__(self, _target, cancel_check=None):
         self.geometry = (1, "synthetic", 2, 2, 0, 0, 1.0, 0)
+        self.cancel_check = cancel_check
 
     def capture(self):
+        marker = os.environ.get("FAKE_CAPTURE_STARTED")
+        if marker:
+            with open(marker, "w", encoding="utf-8") as stream:
+                stream.write("started")
+            while not self.cancel_check():
+                time.sleep(0.01)
+            raise InterruptedError("fixture capture cancelled")
         return {"type": "image", "mimeType": "image/png",
                 "data": base64.b64encode(fake_png()).decode("ascii")}
 

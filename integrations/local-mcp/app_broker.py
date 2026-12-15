@@ -151,6 +151,85 @@ def _live_connection(connection):
     return not events
 
 
+class RequestCancellation:
+    """Observe app revoke commands and socket closure during blocking work."""
+
+    def __init__(self, connection, owner_stdin, handle):
+        self.connection = connection
+        self.owner_stdin = owner_stdin
+        self.handle = handle
+        self.cancelled = False
+
+    def _consume_owner_control(self):
+        line = self.owner_stdin.readline(MAX_FRAME + 1)
+        if not line or len(line) > MAX_FRAME:
+            self.cancelled = True
+            return
+        try:
+            command = json.loads(line, object_pairs_hook=_reject_duplicate_keys)
+        except (ValueError, TypeError):
+            self.cancelled = True
+            return
+        if command != {"type": "cancel", "handle": self.handle} and command != {"type": "shutdown"}:
+            self.cancelled = True
+            return
+        self.cancelled = True
+
+    def check(self, allow_client_data=False):
+        if self.cancelled:
+            return True
+        selector = select.poll()
+        selector.register(self.connection, select.POLLIN | select.POLLHUP
+                          | select.POLLERR | select.POLLRDHUP)
+        selector.register(self.owner_stdin.fileno(), select.POLLIN | select.POLLHUP
+                          | select.POLLERR)
+        for fd, flags in selector.poll(0):
+            if fd == self.connection.fileno():
+                if flags & (select.POLLHUP | select.POLLERR | select.POLLRDHUP) and not (
+                        allow_client_data and flags & select.POLLIN):
+                    self.cancelled = True
+                elif flags & select.POLLIN and not allow_client_data:
+                    self.cancelled = True
+                continue
+            if fd == self.owner_stdin.fileno():
+                self._consume_owner_control()
+        return self.cancelled
+
+    def wait_for_chunk_ack(self, index, timeout=5):
+        deadline = time.monotonic() + timeout
+        while not self.check(allow_client_data=True):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.cancelled = True
+                return False
+            selector = select.poll()
+            selector.register(self.connection, select.POLLIN | select.POLLHUP
+                              | select.POLLERR | select.POLLRDHUP)
+            selector.register(self.owner_stdin.fileno(), select.POLLIN | select.POLLHUP
+                              | select.POLLERR)
+            events = selector.poll(max(1, min(remaining, 0.1) * 1000))
+            for fd, flags in events:
+                if fd == self.owner_stdin.fileno():
+                    self._consume_owner_control()
+                    break
+                if fd == self.connection.fileno():
+                    if flags & select.POLLIN:
+                        try:
+                            ack = json.loads(self.connection.recv(65),
+                                             object_pairs_hook=_reject_duplicate_keys)
+                        except (OSError, ValueError, TypeError):
+                            self.cancelled = True
+                            break
+                        if ack != {"ack": index}:
+                            self.cancelled = True
+                        else:
+                            return True
+                    elif flags & (select.POLLHUP | select.POLLERR | select.POLLRDHUP):
+                        self.cancelled = True
+                        break
+        return False
+
+
 def _owner_message(stdin, connection, handle, expected_type, deadline):
     selector = select.poll()
     selector.register(connection, select.POLLIN | select.POLLHUP | select.POLLERR | select.POLLRDHUP)
@@ -172,6 +251,8 @@ def _owner_message(stdin, connection, handle, expected_type, deadline):
                 except (ValueError, TypeError):
                     continue
                 if command == {"type": "shutdown"}:
+                    return None
+                if command == {"type": "cancel", "handle": handle}:
                     return None
                 if (isinstance(command, dict) and command.get("type") == expected_type
                         and command.get("handle") == handle):
@@ -196,12 +277,12 @@ def _valid_owner_binding(value, kind, handle, request, session):
             and value["width"] * value["height"] <= 16777216)
 
 
-def _backend_factory(target):
+def _backend_factory(target, cancel_check):
     # The backend is loaded and instantiated only in the app-owned broker, after
     # the UI approval and immediate pre-capture confirmation.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from server import Desktop
-    return Desktop(target)
+    return Desktop(target, cancel_check=cancel_check)
 
 
 def _validated_png(image, width, height):
@@ -220,13 +301,20 @@ def _validated_png(image, width, height):
     return data
 
 
-def _send_image(connection, data, width, height):
+def _send_image(connection, data, width, height, cancellation, on_transfer_start):
+    if cancellation.check():
+        raise InterruptedError("capture request was revoked")
     chunks = (len(data) + IMAGE_CHUNK_BYTES - 1) // IMAGE_CHUNK_BYTES
     _send_frame(connection, {"version": 1, "approved": True, "mimeType": "image/png",
                              "width": width, "height": height, "totalBytes": len(data),
                              "chunks": chunks})
-    for offset in range(0, len(data), IMAGE_CHUNK_BYTES):
+    on_transfer_start()
+    for index, offset in enumerate(range(0, len(data), IMAGE_CHUNK_BYTES)):
+        if cancellation.check():
+            raise InterruptedError("capture request was revoked during transfer")
         connection.sendall(data[offset:offset + IMAGE_CHUNK_BYTES])
+        if not cancellation.wait_for_chunk_ack(index):
+            raise InterruptedError("capture result acknowledgement was revoked")
 
 
 def _set_request_live(connection, stdin, owner_stdout, handle, expected_type,
@@ -249,6 +337,7 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
     """Route one explicit approval to the owner-side capture backend only."""
     handle = None
     completed = False
+    transfer_started = False
     try:
         peer_uid, peer_pid = _peer_credentials(connection)
         request = _read_one(connection)
@@ -282,19 +371,20 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
             return
         binding = {key: decision[key] for key in ("sessionId", "generation", "target",
                    "targetRevision", "width", "height")}
+        cancellation = RequestCancellation(connection, owner_stdin, handle)
         action_deadline = time.monotonic() + 25
         if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
                 "before_capture", request, session, binding, action_deadline):
             _send_frame(connection, {"version": 1, "approved": False})
             return
         factory = capture_backend_factory or _backend_factory
-        backend = factory(request["target"])
+        backend = factory(request["target"], cancellation.check)
         geometry = getattr(backend, "geometry", None)
         if (not isinstance(geometry, tuple) or len(geometry) < 4
                 or geometry[2] != binding["width"] or geometry[3] != binding["height"]):
             _send_frame(connection, {"version": 1, "approved": False})
             return
-        if time.monotonic() >= action_deadline or not _live_connection(connection):
+        if time.monotonic() >= action_deadline or cancellation.check():
             _send_frame(connection, {"version": 1, "approved": False})
             return
         image = backend.capture()
@@ -303,14 +393,20 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
                 "after_capture", request, session, binding, action_deadline):
             _send_frame(connection, {"version": 1, "approved": False})
             return
-        _send_image(connection, data, binding["width"], binding["height"])
+        def mark_transfer_started():
+            nonlocal transfer_started
+            transfer_started = True
+
+        _send_image(connection, data, binding["width"], binding["height"],
+                    cancellation, mark_transfer_started)
         completed = True
     except (OSError, ValueError, TypeError, PermissionError, ConnectionError,
             subprocess.SubprocessError, struct.error):
-        try:
-            _send_frame(connection, {"version": 1, "approved": False})
-        except OSError:
-            pass
+        if not transfer_started:
+            try:
+                _send_frame(connection, {"version": 1, "approved": False})
+            except OSError:
+                pass
     finally:
         if handle is not None:
             try:

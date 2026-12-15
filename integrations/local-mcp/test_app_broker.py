@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from app_broker import runtime_socket_path
@@ -62,18 +63,19 @@ class AppBrokerTests(unittest.TestCase):
             if stream and not stream.closed:
                 stream.close()
 
-    def _start_broker(self, script, short=False):
+    def _start_broker(self, script, short=False, extra_env=None):
+        child_env = {**ENV_PATH, "XDG_RUNTIME_DIR": self.temp.name, **(extra_env or {})}
         if short:
             process = subprocess.Popen(
                 [sys.executable, str(script), self.socket_path],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, bufsize=1, env={**ENV_PATH, "XDG_RUNTIME_DIR": self.temp.name},
+                text=True, bufsize=1, env=child_env,
             )
         else:
             process = subprocess.Popen(
                 [sys.executable, "-I", "-u", str(script), "--socket", self.socket_path],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, bufsize=1, env={**ENV_PATH, "XDG_RUNTIME_DIR": self.temp.name},
+                text=True, bufsize=1, env=child_env,
             )
         process.stdin.write(json.dumps({"type": "session", "sessionId": SESSION_ID,
                                         "generation": SESSION_GENERATION}) + "\n")
@@ -235,6 +237,79 @@ class AppBrokerTests(unittest.TestCase):
         self._close_process(client)
         closed = read_line(self.owner)
         self.assertEqual(closed, {"type": "disconnected", "handle": event["handle"]})
+
+    def _start_blocking_backend(self):
+        marker = str(Path(self.temp.name) / "capture-started")
+        self.owner.stdin.write('{"type":"shutdown"}\n')
+        self.owner.stdin.flush()
+        self.owner.wait(timeout=2)
+        self._close_process(self.owner)
+        self.owner = self._start_broker(FAKE_BROKER, extra_env={"FAKE_CAPTURE_STARTED": marker})
+        self.assertEqual(read_line(self.owner), {"type": "ready"})
+        return marker
+
+    def _wait_for_marker(self, marker):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if os.path.exists(marker):
+                return
+            time.sleep(0.01)
+        self.fail("fake backend did not enter capture")
+
+    def test_session_stop_cancels_during_fake_backend(self):
+        marker = self._start_blocking_backend()
+        client = self._start_capture_call()
+        try:
+            event = self._read_request_event()
+            self._respond(event, True)
+            self.assertEqual(read_line(self.owner), {"type": "before_capture", "handle": event["handle"]})
+            self._owner_write(self._owner_binding("before_capture_result", event))
+            self._wait_for_marker(marker)
+            self._owner_write({"type": "cancel", "handle": event["handle"]})
+            response = read_line(client)
+            self.assertTrue(response["result"]["isError"])
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": False})
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_client_disconnect_cancels_during_fake_backend(self):
+        marker = self._start_blocking_backend()
+        client = self._start_capture_call()
+        event = self._read_request_event()
+        self._respond(event, True)
+        self.assertEqual(read_line(self.owner), {"type": "before_capture", "handle": event["handle"]})
+        self._owner_write(self._owner_binding("before_capture_result", event))
+        self._wait_for_marker(marker)
+        client.terminate()
+        client.wait(timeout=2)
+        self._close_process(client)
+        self.assertEqual(read_line(self.owner), {"type": "complete",
+            "handle": event["handle"], "success": False})
+
+    def test_revocation_during_transfer_closes_partial_image(self):
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        client.settimeout(2)
+        client.connect(self.socket_path)
+        client.sendall(json.dumps({"version": 1, "action": "capture_named_output",
+                                   "target": "DP-test"}).encode())
+        event = self._read_request_event()
+        self._respond(event, True)
+        self.assertEqual(read_line(self.owner), {"type": "before_capture", "handle": event["handle"]})
+        self._owner_write(self._owner_binding("before_capture_result", event))
+        self.assertEqual(read_line(self.owner), {"type": "after_capture", "handle": event["handle"]})
+        self._owner_write(self._owner_binding("after_capture_result", event))
+        header = json.loads(client.recv(4096))
+        self.assertGreater(header["chunks"], 1)
+        first_chunk = client.recv(48 * 1024 + 1)
+        self.assertEqual(len(first_chunk), 48 * 1024)
+        self._owner_write({"type": "cancel", "handle": event["handle"]})
+        self.assertEqual(client.recv(48 * 1024 + 1), b"")
+        self.assertEqual(read_line(self.owner), {"type": "complete",
+            "handle": event["handle"], "success": False})
+        client.close()
 
     def test_strict_request_validation_rejects_extra_fields_and_duplicate_keys(self):
         for request in (

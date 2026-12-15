@@ -7,12 +7,14 @@ from pathlib import Path
 import re
 import resource
 import select
+import signal
 import socket
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 VERSION = Path(__file__).resolve().parents[2] / "version"
 SUPPORTED = ("2025-11-25", "2025-06-18")
@@ -30,24 +32,48 @@ def require(condition):
         raise ValueError("invalid request or unavailable session")
 
 
-def run(*argv):
+def run(*argv, cancel_check=None):
     # Bound even a misbehaving helper's output before reading it into memory.
     def limit_output():
         resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT, LIMIT))
 
     with tempfile.TemporaryFile() as output:
-        subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output,
-                       stderr=subprocess.DEVNULL, timeout=4, check=True,
-                       preexec_fn=limit_output)
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
+                                   stderr=subprocess.DEVNULL, preexec_fn=limit_output,
+                                   start_new_session=True)
+        deadline = time.monotonic() + 4
+        while process.poll() is None:
+            if cancel_check and cancel_check():
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    process.wait(timeout=0.1)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                raise InterruptedError("capture request was revoked")
+            if time.monotonic() >= deadline:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+                raise subprocess.TimeoutExpired(argv, 4)
+            time.sleep(0.02)
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, argv)
         require(output.tell() < LIMIT)
         output.seek(0)
         return output.read()
 
 
 class Desktop:
-    def __init__(self, output):
+    def __init__(self, output, cancel_check=None):
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", output))
         self.output = output
+        self.cancel_check = cancel_check
         display = os.environ["WAYLAND_DISPLAY"]
         require(re.fullmatch(r"wayland-[0-9]+", display))
         self.socket = Path(os.environ["XDG_RUNTIME_DIR"]) / display
@@ -73,7 +99,8 @@ class Desktop:
 
     def snapshot(self):
         require(self.socket_id() == self.identity and not self.poll.poll(0))
-        outputs = json.loads(run("hyprctl", "-j", "monitors"))
+        outputs = json.loads(run("hyprctl", "-j", "monitors",
+                                 cancel_check=self.cancel_check))
         matches = [o for o in outputs if o["name"] == self.output]
         require(len(matches) == 1 and matches[0].get("disabled", False) is False)
         output = matches[0]
@@ -88,7 +115,8 @@ class Desktop:
 
     def capture(self):
         self.check()
-        data = run("grim", "-s", "1", "-o", self.output, "-")
+        data = run("grim", "-s", "1", "-o", self.output, "-",
+                   cancel_check=self.cancel_check)
         self.check()
         require(data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR")
         width, height = struct.unpack(">II", data[16:24])
@@ -134,6 +162,7 @@ class ConsentClient:
                     and result["chunks"] == (result["totalBytes"] + CONSENT_IMAGE_CHUNK_BYTES - 1)
                         // CONSENT_IMAGE_CHUNK_BYTES)
             data = bytearray()
+            chunk_index = 0
             while len(data) < result["totalBytes"]:
                 chunk, _ancillary, flags, _address = connection.recvmsg(CONSENT_IMAGE_CHUNK_BYTES + 1)
                 require(not flags & socket.MSG_TRUNC and chunk
@@ -142,6 +171,8 @@ class ConsentClient:
                 expected_size = min(CONSENT_IMAGE_CHUNK_BYTES, result["totalBytes"] - len(data))
                 require(len(chunk) == expected_size)
                 data.extend(chunk)
+                connection.sendall(json.dumps({"ack": chunk_index}, separators=(",", ":")).encode())
+                chunk_index += 1
         image = bytes(data)
         require(image.startswith(b"\x89PNG\r\n\x1a\n") and image[12:16] == b"IHDR"
                 and struct.unpack(">II", image[16:24]) == (result["width"], result["height"]))

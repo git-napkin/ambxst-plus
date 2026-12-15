@@ -73,6 +73,12 @@ TestCase {
         signalName: "captureApproved"
     }
 
+    SignalSpy {
+        id: sessionStopSpy
+        target: consent
+        signalName: "sessionStopRequested"
+    }
+
     Connections {
         target: consent
         function onFakeActionApproved(request) {
@@ -96,6 +102,7 @@ TestCase {
         fakeBackend.captures = [];
         decisionSpy.clear();
         captureApprovalSpy.clear();
+        sessionStopSpy.clear();
         fakeNow = 100000;
         appContext = ({
             sessionId: "app-session-test",
@@ -208,6 +215,16 @@ TestCase {
         appContext.generation += 1
         verify(!card.approveRequest())
         compare(decisionSpy.signalArguments[1][1], false)
+        compare(captureApprovalSpy.count, 0)
+        compare(fakeBackend.captures.length, 0)
+    }
+
+    function test_lockInvalidatesPendingCaptureAndRequestsSessionStop() {
+        verify(consent.receiveBrokerRequest(appCaptureRequest()))
+        verify(consent.appLockChanged(true))
+
+        compare(sessionStopSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
         compare(captureApprovalSpy.count, 0)
         compare(fakeBackend.captures.length, 0)
     }

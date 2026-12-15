@@ -32,6 +32,7 @@ QtObject {
     signal fakeActionApproved(var request)
     signal fakeCaptureApproved(var request)
     signal captureApproved(var request)
+    signal sessionStopRequested()
 
     function _captureAction(action) {
         return action === "fake.capture_named_output" || action === "capture.named_output";
@@ -170,8 +171,11 @@ QtObject {
     }
 
     function appLockChanged(locked) {
-        if (locked === true)
-            return invalidate();
+        if (locked === true) {
+            const invalidated = invalidate();
+            sessionStopRequested();
+            return invalidated;
+        }
         return false;
     }
 

@@ -38,6 +38,9 @@ Singleton {
         function onFakeActionApproved(request) {
             root.fakeActionApproved(request);
         }
+        function onSessionStopRequested() {
+            root.stopSession();
+        }
     }
 
     Process {
@@ -81,7 +84,7 @@ Singleton {
     Connections {
         target: GlobalStates
         function onLockscreenVisibleChanged() {
-            controller.appLockChanged(GlobalStates.lockscreenVisible);
+            root.appLockChanged(GlobalStates.lockscreenVisible);
         }
     }
 
@@ -212,6 +215,7 @@ Singleton {
     function stopSession() {
         if (!sessionActive && !broker.running)
             return false;
+        cancelActiveRequests();
         controller.invalidate();
         controller.enabled = false;
         sessionActive = false;
@@ -225,6 +229,14 @@ Singleton {
             shutdownTimer.restart();
         }
         return true;
+    }
+
+    function cancelActiveRequests() {
+        if (!broker.running)
+            return;
+        const handles = Object.keys(brokerBindings);
+        for (let i = 0; i < handles.length; i++)
+            broker.write(JSON.stringify({ type: "cancel", handle: handles[i] }) + "\n");
     }
 
     function handleBrokerLine(line) {
@@ -275,10 +287,9 @@ Singleton {
     }
 
     function appLockChanged(locked) {
-        const invalidated = controller.appLockChanged(locked);
         if (locked)
-            stopSession();
-        return invalidated;
+            cancelActiveRequests();
+        return controller.appLockChanged(locked);
     }
 
     Connections {

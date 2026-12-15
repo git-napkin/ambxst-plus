@@ -3,6 +3,9 @@ from contextlib import redirect_stderr
 import json
 import socket
 import tempfile
+import threading
+import time
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -29,6 +32,13 @@ def call(name, **args):
 
 
 class Protocol(unittest.TestCase):
+    def test_helper_process_is_killed_when_capture_is_revoked(self):
+        started = time.monotonic()
+        with self.assertRaises(InterruptedError):
+            server.run(sys.executable, "-c", "import time; time.sleep(10)",
+                       cancel_check=lambda: time.monotonic() - started > 0.1)
+        self.assertLess(time.monotonic() - started, 2)
+
     def test_default(self):
         result = exchange(server.Server(), [{"id": 2, "method": "tools/list"},
                                             call("version"), call("capture"), call("brightness", percent=50)])
@@ -88,6 +98,36 @@ class Protocol(unittest.TestCase):
         response = exchange(server.Server(capture=True, app_consent_client=approval),
                             [call("capture", output="DP-1")])
         self.assertTrue(response[-1]["result"]["isError"])
+
+    def test_partial_app_image_is_discarded_as_tool_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "capture.sock")
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            listener.bind(path)
+            listener.listen(1)
+
+            def send_partial_image():
+                peer, _ = listener.accept()
+                try:
+                    peer.recv(4096)
+                    peer.sendall(json.dumps({
+                        "version": 1, "approved": True, "mimeType": "image/png",
+                        "width": 2, "height": 2, "totalBytes": 100, "chunks": 1
+                    }, separators=(",", ":")).encode())
+                    peer.sendall(b"partial-png")
+                finally:
+                    peer.close()
+                    listener.close()
+
+            sender = threading.Thread(target=send_partial_image, daemon=True)
+            sender.start()
+            client = server.ConsentClient(path, timeout=2)
+            response = exchange(server.Server(capture=True, app_consent_client=client),
+                                [call("capture", output="DP-1")])
+            sender.join(timeout=2)
+            result = response[-1]["result"]
+            self.assertTrue(result["isError"])
+            self.assertNotIn("data", result["content"][0])
 
     def test_app_consent_cli_does_not_construct_desktop_backend(self):
         captured = {}
