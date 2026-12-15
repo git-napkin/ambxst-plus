@@ -90,6 +90,11 @@ class SecretService:
             raise CredentialError("Credential record unavailable")
         return items[0]
 
+    def identities(self):
+        items = self.collection.search_items({"application": "ambxst-plus-chatgpt"})
+        return [(item.get_attributes()["client"], item.get_attributes()["subject"])
+                for item in items]
+
     def __getitem__(self, identity):
         return json.loads(self.item(identity).get_secret())
 
