@@ -15,6 +15,7 @@ QtObject {
     property var pendingRequest: null
     property var usedHandles: ({})
     property var usedConnections: ({})
+    property var enrolledAdapter: null
     onEnabledChanged: {
         if (!enabled)
             invalidate();
@@ -43,6 +44,10 @@ QtObject {
         return action === "brightness.set_named_monitor";
     }
 
+    function _clickAction(action) {
+        return action === "click.named_output";
+    }
+
     function _opaqueHandle(value) {
         return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
     }
@@ -65,7 +70,16 @@ QtObject {
             && (!_monitorBrightnessAction(request.action)
                 || (current.brightnessIdentity === request.monitorIdentity
                     && Number.isInteger(request.value) && request.value >= 1
-                    && request.value <= 100));
+                    && request.value <= 100))
+            && (!_clickAction(request.action)
+                || (current.captureReferenceId === request.captureId
+                    && Number.isInteger(request.x) && request.x >= 0
+                    && request.x < current.outputGeometry.captureWidth
+                    && Number.isInteger(request.y) && request.y >= 0
+                    && request.y < current.outputGeometry.captureHeight
+                    && (!enrolledAdapter || (request.peerUid === enrolledAdapter.uid
+                        && request.peerPid === enrolledAdapter.pid
+                        && request.peerStart === enrolledAdapter.start))));
     }
 
     function _validGeometry(value) {
@@ -87,12 +101,15 @@ QtObject {
     function receiveBrokerRequest(payload) {
         if (!enabled || pendingRequest || !payload || typeof payload !== "object")
             return false;
-        const expectedKeys = ["handle", "connectionId", "peerUid", "peerPid", "action",
-            "target", "targetRevision", "expiresAt"];
-        expectedKeys.push(_captureAction(payload.action) ? "geometry"
-            : (payload.action === "brightness.set_named_monitor"
-                ? "monitorIdentity" : "value"));
-        if (payload.action === "brightness.set_named_monitor")
+        const expectedKeys = ["handle", "connectionId", "peerUid", "peerPid", "peerStart",
+            "action", "target", "targetRevision", "expiresAt"];
+        if (_captureAction(payload.action))
+            expectedKeys.push("geometry", "captureId");
+        else if (payload.action === "brightness.set_named_monitor")
+            expectedKeys.push("monitorIdentity", "value");
+        else if (_clickAction(payload.action))
+            expectedKeys.push("captureId", "x", "y", "width", "height");
+        else
             expectedKeys.push("value");
         if (Object.keys(payload).length !== expectedKeys.length
                 || expectedKeys.some(key => !Object.prototype.hasOwnProperty.call(payload, key)))
@@ -102,7 +119,9 @@ QtObject {
                 || usedHandles[payload.handle] || usedConnections[payload.connectionId]
                 || !Number.isInteger(payload.peerUid) || payload.peerUid < 0
                 || !Number.isInteger(payload.peerPid) || payload.peerPid <= 0
-                || !["fake.set_brightness", "fake.capture_named_output", "capture.named_output", "brightness.set_named_monitor"].includes(payload.action)
+                || !Number.isInteger(payload.peerStart) || payload.peerStart <= 0
+                || !["fake.set_brightness", "fake.capture_named_output", "capture.named_output",
+                    "brightness.set_named_monitor", "click.named_output"].includes(payload.action)
                 || (payload.action === "fake.set_brightness"
                     && (!Number.isInteger(payload.value) || payload.value < 10 || payload.value > 100))
                 || (_captureAction(payload.action)
@@ -112,6 +131,15 @@ QtObject {
                     && (!Number.isInteger(payload.value) || payload.value < 1 || payload.value > 100
                         || typeof payload.monitorIdentity !== "string"
                         || payload.monitorIdentity.length < 1 || payload.monitorIdentity.length > 256
+                        || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
+                || (_clickAction(payload.action)
+                    && (!/^[0-9a-f]{32}$/.test(payload.captureId)
+                        || !Number.isInteger(payload.x) || payload.x < 0 || payload.x >= 8192
+                        || !Number.isInteger(payload.y) || payload.y < 0 || payload.y >= 8192
+                        || !Number.isInteger(payload.width) || payload.width <= 0 || payload.width > 8192
+                        || !Number.isInteger(payload.height) || payload.height <= 0 || payload.height > 8192
+                        || payload.width * payload.height > 16777216
+                        || payload.x >= payload.width || payload.y >= payload.height
                         || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
                 || typeof payload.target !== "string" || !payload.target
                 || payload.target.length > 128
@@ -139,19 +167,39 @@ QtObject {
         if (_monitorBrightnessAction(payload.action)
                 && current.brightnessIdentity !== payload.monitorIdentity)
             return false;
+        if (_clickAction(payload.action)) {
+            if (!/^[0-9a-f]{32}$/.test(current.captureReferenceId || "")
+                    || current.captureReferenceId !== payload.captureId
+                    || !_validOutputGeometry(current.outputGeometry)
+                    || current.outputGeometry.captureWidth !== payload.width
+                    || current.outputGeometry.captureHeight !== payload.height
+                    || payload.x >= current.outputGeometry.captureWidth
+                    || payload.y >= current.outputGeometry.captureHeight
+                    || (enrolledAdapter && (enrolledAdapter.uid !== payload.peerUid
+                        || enrolledAdapter.pid !== payload.peerPid
+                        || enrolledAdapter.start !== payload.peerStart)))
+                return false;
+        }
 
         pendingRequest = {
             handle: payload.handle,
             connectionId: payload.connectionId,
             peerUid: payload.peerUid,
             peerPid: payload.peerPid,
+            peerStart: payload.peerStart,
             peerLabel: "Local process session (UID " + payload.peerUid
-                + ", PID " + payload.peerPid + ")",
+                + ", PID " + payload.peerPid + ", start " + payload.peerStart + ")",
+            adapterEnrolled: _clickAction(payload.action) && !!enrolledAdapter,
             action: payload.action,
             value: payload.value,
             monitorIdentity: payload.monitorIdentity,
             geometry: _captureAction(payload.action)
                 ? { width: payload.geometry.width, height: payload.geometry.height } : null,
+            captureId: payload.captureId || "",
+            x: _clickAction(payload.action) ? payload.x : -1,
+            y: _clickAction(payload.action) ? payload.y : -1,
+            width: _clickAction(payload.action) ? payload.width : 0,
+            height: _clickAction(payload.action) ? payload.height : 0,
             target: current.target,
             targetRevision: current.targetRevision,
             appSessionId: current.sessionId,
@@ -172,6 +220,9 @@ QtObject {
             _resolve(request, false);
             return false;
         }
+        if (_clickAction(request.action) && !enrolledAdapter)
+            enrolledAdapter = { uid: request.peerUid, pid: request.peerPid,
+                start: request.peerStart };
         _resolve(request, true);
         return true;
     }

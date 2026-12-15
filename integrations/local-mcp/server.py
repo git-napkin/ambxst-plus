@@ -23,7 +23,9 @@ MAX_CONSENT_FRAME = 4096
 MAX_CONSENT_IMAGE_BYTES = 4 * 1024 * 1024
 CONSENT_IMAGE_CHUNK_BYTES = 48 * 1024
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+CAPTURE_ID = re.compile(r"[0-9a-f]{32}\Z")
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_broker import runtime_socket_path
 
 
@@ -282,8 +284,10 @@ class ConsentClient:
                 require(set(result) == {"version", "approved"})
                 raise ValueError("capture was denied or unavailable")
             require(set(result) == {"version", "approved", "mimeType", "width", "height",
-                                    "totalBytes", "chunks"}
+                                    "totalBytes", "chunks", "captureId"}
                     and result["mimeType"] == "image/png"
+                    and isinstance(result["captureId"], str)
+                    and CAPTURE_ID.fullmatch(result["captureId"])
                     and type(result["width"]) is int and 0 < result["width"] <= 8192
                     and type(result["height"]) is int and 0 < result["height"] <= 8192
                     and result["width"] * result["height"] <= 16777216
@@ -308,7 +312,9 @@ class ConsentClient:
         require(image.startswith(b"\x89PNG\r\n\x1a\n") and image[12:16] == b"IHDR"
                 and struct.unpack(">II", image[16:24]) == (result["width"], result["height"]))
         return {"type": "image", "mimeType": "image/png",
-                "data": base64.b64encode(image).decode("ascii")}
+                "data": base64.b64encode(image).decode("ascii"),
+                "capture_id": result["captureId"], "target": output,
+                "width": result["width"], "height": result["height"]}
 
     def set_monitor_brightness(self, monitor, value):
         require(isinstance(monitor, str) and OUTPUT_NAME.fullmatch(monitor)
@@ -335,6 +341,33 @@ class ConsentClient:
                 and result["value"] == value)
         return {"type": "text", "text": f"Dispatched brightness {value}% to {monitor}."}
 
+    def click_named_output(self, capture_id, x, y):
+        require(isinstance(capture_id, str) and CAPTURE_ID.fullmatch(capture_id)
+                and type(x) is int and 0 <= x < 8192
+                and type(y) is int and 0 <= y < 8192)
+        payload = json.dumps({"version": 1, "action": "click_named_output",
+                              "capture_id": capture_id, "x": x, "y": y},
+                             separators=(",", ":")).encode()
+        require(len(payload) <= MAX_CONSENT_FRAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+            connection.settimeout(self.timeout)
+            connection.connect(self.socket_path)
+            connection.sendall(payload)
+            response, _ancillary, flags, _address = connection.recvmsg(MAX_CONSENT_FRAME + 1)
+            require(not flags & socket.MSG_TRUNC and len(response) <= MAX_CONSENT_FRAME)
+            result = json.loads(response, object_pairs_hook=_reject_duplicate_keys,
+                                parse_constant=lambda _value: require(False))
+        require(isinstance(result, dict) and type(result.get("version")) is int
+                and result["version"] == 1 and type(result.get("approved")) is bool)
+        if not result["approved"]:
+            require(set(result) == {"version", "approved"})
+            raise ValueError("click was denied or unavailable")
+        require(set(result) == {"version", "approved", "target", "x", "y"}
+                and isinstance(result["target"], str)
+                and type(result["x"]) is int and result["x"] == x
+                and type(result["y"]) is int and result["y"] == y)
+        return {"type": "text", "text": f"One left click dispatched on {result['target']} at ({x}, {y})."}
+
 
 def message(value):
     return {"type": "text", "text": value}
@@ -350,6 +383,7 @@ def tool(name, description, props=None):
 class Server:
     def __init__(self, desktop=None, capture=False, app_consent_client=None):
         self.desktop = desktop
+        self.capture = capture
         self.app_consent_client = app_consent_client
         self.phase = "new"
         self.tools = [tool("version", "Read the installed source version.")]
@@ -365,6 +399,12 @@ class Server:
                 "Request visible app approval to set brightness on one uniquely mapped external monitor.",
                 {"monitor": {"type": "string", "pattern": OUTPUT_NAME.pattern},
                  "value": {"type": "integer", "minimum": 1, "maximum": 100}}))
+            if capture:
+                self.tools.append(tool("click",
+                    "Request one visible app approval for a left click at zero-based pixels in the latest approved capture. Each click requires approval.",
+                    {"capture_id": {"type": "string", "pattern": CAPTURE_ID.pattern},
+                     "x": {"type": "integer", "minimum": 0, "maximum": 8191},
+                     "y": {"type": "integer", "minimum": 0, "maximum": 8191}}))
 
     def dispatch(self, method, params):
         if method == "initialize" and self.phase == "new":
@@ -395,7 +435,21 @@ class Server:
             elif name == "capture" and self.app_consent_client:
                 require(set(args) == {"output"} and isinstance(args["output"], str)
                         and OUTPUT_NAME.fullmatch(args["output"]))
-                result = self.app_consent_client.capture_named_output(args["output"])
+                image = self.app_consent_client.capture_named_output(args["output"])
+                require(isinstance(image, dict) and image.get("type") == "image"
+                        and image.get("mimeType") == "image/png"
+                        and image.get("target") == args["output"]
+                        and isinstance(image.get("capture_id"), str)
+                        and CAPTURE_ID.fullmatch(image["capture_id"])
+                        and type(image.get("width")) is int
+                        and type(image.get("height")) is int)
+                capture_id = image.pop("capture_id")
+                target = image.pop("target")
+                width, height = image.pop("width"), image.pop("height")
+                result = {"content": [
+                    message(f"Captured {target} ({width}x{height}). Capture ID: {capture_id}. "
+                            "Click coordinates are zero-based pixels in this image."), image
+                ]}
             elif name == "set_brightness" and self.app_consent_client:
                 require(set(args) == {"monitor", "value"}
                         and isinstance(args["monitor"], str)
@@ -403,6 +457,14 @@ class Server:
                         and type(args["value"]) is int and 1 <= args["value"] <= 100)
                 result = self.app_consent_client.set_monitor_brightness(
                     args["monitor"], args["value"])
+            elif name == "click" and self.app_consent_client and self.capture:
+                require(set(args) == {"capture_id", "x", "y"}
+                        and isinstance(args["capture_id"], str)
+                        and CAPTURE_ID.fullmatch(args["capture_id"])
+                        and type(args["x"]) is int and 0 <= args["x"] < 8192
+                        and type(args["y"]) is int and 0 <= args["y"] < 8192)
+                result = self.app_consent_client.click_named_output(
+                    args["capture_id"], args["x"], args["y"])
             else:
                 require(not args)
                 result = (message(VERSION.read_text().strip()) if name == "version"
@@ -410,7 +472,8 @@ class Server:
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, struct.error):
             return {"content": [message("Tool arguments or enrolled session unavailable")],
                     "isError": True}
-        return {"content": [result]}
+        return result if isinstance(result, dict) and isinstance(result.get("content"), list) \
+            else {"content": [result]}
 
     def serve(self, source, dest):
         while line := source.readline(65537):

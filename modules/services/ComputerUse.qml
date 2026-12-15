@@ -482,7 +482,27 @@ Singleton {
         root.armEscExit();
     }
 
-    function gate(action, summary) {
+    function gate(action, summary, localMcpGrant) {
+        if (localMcpGrant) {
+            if (action !== "click" || localMcpGrant.type !== "local_mcp.click.v1"
+                    || typeof localMcpGrant.grantId !== "string"
+                    || !/^[0-9a-f]{32}$/.test(localMcpGrant.grantId)
+                    || typeof localMcpGrant.sessionId !== "string" || !localMcpGrant.sessionId
+                    || !Number.isInteger(localMcpGrant.generation) || localMcpGrant.generation <= 0
+                    || typeof localMcpGrant.target !== "string"
+                    || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(localMcpGrant.target)
+                    || !Number.isInteger(localMcpGrant.targetRevision) || localMcpGrant.targetRevision <= 0
+                    || typeof localMcpGrant.captureId !== "string"
+                    || !/^[0-9a-f]{32}$/.test(localMcpGrant.captureId)
+                    || !Number.isInteger(localMcpGrant.x) || localMcpGrant.x < 0 || localMcpGrant.x >= 8192
+                    || !Number.isInteger(localMcpGrant.y) || localMcpGrant.y < 0 || localMcpGrant.y >= 8192
+                    || !Number.isFinite(localMcpGrant.expiresAt) || Date.now() >= localMcpGrant.expiresAt)
+                return { allowed: false, error: "invalid or expired local click grant" };
+            if (GlobalStates.lockscreenVisible || root.ending || root.sessionActive
+                    || root.userHasControl || root.composerFocused || root.steerOpen)
+                return { allowed: false, error: "computer use or user control is active" };
+            return { allowed: true };
+        }
         if (GlobalStates.lockscreenVisible)
             return { locked: true, error: "computer use is blocked while the session is locked" };
         if (root.ending)
@@ -502,6 +522,10 @@ Singleton {
             composer_focused: root.composerFocused,
             steer_open: root.steerOpen
         };
+    }
+
+    function gateLocalMcpClick(grant) {
+        return root.gate("click", "", grant);
     }
 
     function handleSession(args) {

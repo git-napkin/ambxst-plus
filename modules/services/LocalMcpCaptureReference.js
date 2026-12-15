@@ -46,7 +46,7 @@ function commit(binding, success, latestCaptureAttempt, current, now, ttlMs, opa
             || binding.captureAttemptGeneration !== latestCaptureAttempt
             || !_sameCaptureContext(binding, current)
             || !Number.isFinite(now) || !Number.isFinite(ttlMs) || ttlMs <= 0 || ttlMs > MAX_TTL_MS
-            || typeof opaqueReference !== "string" || !/^[0-9a-f]{32}$/.test(opaqueReference))
+        || typeof opaqueReference !== "string" || !/^[0-9a-f]{32}$/.test(opaqueReference))
         return null;
     return Object.freeze({
         reference: opaqueReference,
@@ -70,7 +70,8 @@ function complete(binding, message, latestCaptureAttempt, current, now, ttlMs, o
         return { handled: true, reference: null, clear: false };
     if (message.success !== true || binding.phase !== "complete")
         return { handled: true, reference: null, clear: true };
+    const referenceId = message.captureId;
     const reference = commit(binding, true, latestCaptureAttempt, current, now, ttlMs,
-        opaqueReference);
+        referenceId);
     return { handled: true, reference: reference, clear: !reference };
 }

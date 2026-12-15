@@ -238,7 +238,9 @@ open(sys.argv[1], "w", encoding="ascii").write(f"{os.getpid()} {child.pid}")
                 self.targets.append(target)
                 if not self.approved:
                     raise ValueError("denied")
-                return {"type": "image", "mimeType": "image/png", "data": "ZmFrZQ=="}
+                return {"type": "image", "mimeType": "image/png", "data": "ZmFrZQ==",
+                        "capture_id": "a" * 32, "target": target,
+                        "width": 2, "height": 2}
 
         approval = Approval(True)
         responses = exchange(server.Server(
@@ -253,10 +255,48 @@ open(sys.argv[1], "w", encoding="ascii").write(f"{os.getpid()} {child.pid}")
                        if item["name"] == "capture")
         self.assertEqual(listed["inputSchema"]["required"], ["output"])
         self.assertFalse(listed["inputSchema"]["additionalProperties"])
-        self.assertEqual(responses[2]["result"]["content"][0]["data"], "ZmFrZQ==")
+        self.assertEqual(responses[2]["result"]["content"][1]["data"], "ZmFrZQ==")
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertTrue(responses[4]["result"]["isError"])
         self.assertEqual(approval.targets, ["DP-1"])
+
+    def test_stdio_click_tool_is_bound_to_the_app_approved_capture(self):
+        class Approval:
+            def __init__(self):
+                self.clicks = []
+
+            def capture_named_output(self, target):
+                return {"type": "image", "mimeType": "image/png", "data": "ZmFrZQ==",
+                        "capture_id": "a" * 32, "width": 640, "height": 480,
+                        "target": target}
+
+            def click_named_output(self, capture_id, x, y):
+                if capture_id != "a" * 32 or x >= 640 or y >= 480:
+                    raise ValueError("stale")
+                self.clicks.append((capture_id, x, y))
+                return {"type": "text", "text": "One approved left click dispatched."}
+
+        approval = Approval()
+        responses = exchange(server.Server(capture=True, app_consent_client=approval), [
+            {"id": 2, "method": "tools/list"},
+            call("capture", output="DP-1"),
+            call("click", capture_id="a" * 32, x=321, y=123),
+            call("click", capture_id="a" * 32, x=True, y=123),
+            call("click", capture_id="a" * 32, x=640, y=123),
+            call("click", capture_id="b" * 32, x=321, y=123, button="right"),
+        ])
+        listed = [item["name"] for item in responses[1]["result"]["tools"]]
+        self.assertEqual(listed, ["version", "capture", "set_brightness", "click"])
+        click_tool = responses[1]["result"]["tools"][3]
+        self.assertEqual(click_tool["inputSchema"]["required"], ["capture_id", "x", "y"])
+        self.assertFalse(click_tool["inputSchema"]["additionalProperties"])
+        self.assertEqual(responses[2]["result"]["content"][0]["type"], "text")
+        self.assertIn("a" * 32, responses[2]["result"]["content"][0]["text"])
+        self.assertEqual(responses[2]["result"]["content"][1]["type"], "image")
+        self.assertEqual(responses[3]["result"]["content"][0]["text"],
+                         "One approved left click dispatched.")
+        self.assertTrue(all(response["result"]["isError"] for response in responses[4:]))
+        self.assertEqual(approval.clicks, [("a" * 32, 321, 123)])
 
     def test_app_consent_denial_returns_tool_error(self):
         approval = Mock()

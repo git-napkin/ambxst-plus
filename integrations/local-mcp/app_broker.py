@@ -8,6 +8,7 @@ approval from the owning app.
 import argparse
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -27,10 +28,12 @@ MAX_IMAGE_BYTES = 4 * 1024 * 1024
 IMAGE_CHUNK_BYTES = 48 * 1024
 APPROVAL_SECONDS = 30
 OWNER_CONFIRM_SECONDS = 5
+CAPTURE_REFERENCE_SECONDS = 15
 SOCKET_DIRECTORY = "ambxst+-mcp"
 SOCKET_NAME = "capture-consent.sock"
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 SESSION_ID = re.compile(r"[0-9a-f]{32}\Z")
+CAPTURE_ID = re.compile(r"[0-9a-f]{32}\Z")
 STOP = False
 
 
@@ -111,6 +114,12 @@ def _decode_request(frame):
                  and isinstance(request["target"], str)
                  and OUTPUT_NAME.fullmatch(request["target"])
                  and type(request["value"]) is int and 1 <= request["value"] <= 100)
+    elif request.get("action") == "click_named_output":
+        valid = (set(request) == {"version", "action", "capture_id", "x", "y"}
+                 and isinstance(request["capture_id"], str)
+                 and CAPTURE_ID.fullmatch(request["capture_id"])
+                 and type(request["x"]) is int and 0 <= request["x"] < 8192
+                 and type(request["y"]) is int and 0 <= request["y"] < 8192)
     else:
         valid = False
     if not valid:
@@ -150,7 +159,15 @@ def _peer_credentials(connection):
     pid, uid, _gid = struct.unpack("3i", raw)
     if pid <= 0 or uid != os.getuid():
         raise PermissionError("peer is outside the app user's local session")
-    return uid, pid
+    return uid, pid, _process_start_time(pid)
+
+
+def _process_start_time(pid):
+    raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    fields = raw.rsplit(") ", 1)[1].split()
+    if len(fields) <= 19 or not fields[19].isdigit():
+        raise PermissionError("peer process identity is unavailable")
+    return int(fields[19])
 
 
 def _live_connection(connection):
@@ -280,18 +297,30 @@ def _valid_owner_binding(value, kind, handle, request, session):
     if value.get("approved") is False:
         return set(value) == keys
     common = {"sessionId", "generation", "target", "targetRevision"}
-    action_fields = ({"width", "height"} if request["action"] == "capture_named_output"
-                     else {"monitorIdentity", "value"})
+    action_fields = ({"captureId", "width", "height"}
+                     if request["action"] == "capture_named_output"
+                     else ({"monitorIdentity", "value"}
+                           if request["action"] == "set_monitor_brightness"
+                           else {"captureId", "x", "y", "grantId"}))
     expected = keys | common | action_fields
     if request["action"] == "capture_named_output":
-        action_valid = (type(value.get("width")) is int and 0 < value["width"] <= 8192
+        action_valid = (value.get("captureId") == request.get("captureId")
+                        and type(value.get("width")) is int and 0 < value["width"] <= 8192
                         and type(value.get("height")) is int and 0 < value["height"] <= 8192
                         and value["width"] * value["height"] <= 16777216)
-    else:
+    elif request["action"] == "set_monitor_brightness":
         action_valid = (isinstance(value.get("monitorIdentity"), str)
                         and 1 <= len(value["monitorIdentity"]) <= 256
                         and type(value.get("value")) is int
                         and value["value"] == request["value"])
+    else:
+        action_valid = (value.get("captureId") == request.get("captureId")
+                        and type(value.get("targetRevision")) is int
+                        and value.get("targetRevision") == request.get("targetRevision")
+                        and type(value.get("x")) is int and value["x"] == request["x"]
+                        and type(value.get("y")) is int and value["y"] == request["y"]
+                        and isinstance(value.get("grantId"), str)
+                        and CAPTURE_ID.fullmatch(value["grantId"]))
     return (value.get("approved") is True and set(value) == expected
             and value["sessionId"] == session["sessionId"]
             and type(value["generation"]) is int and value["generation"] == session["generation"]
@@ -324,13 +353,13 @@ def _validated_png(image, width, height):
     return data
 
 
-def _send_image(connection, data, width, height, cancellation, on_transfer_start):
+def _send_image(connection, data, width, height, capture_id, cancellation, on_transfer_start):
     if cancellation.check():
         raise InterruptedError("capture request was revoked")
     chunks = (len(data) + IMAGE_CHUNK_BYTES - 1) // IMAGE_CHUNK_BYTES
     _send_frame(connection, {"version": 1, "approved": True, "mimeType": "image/png",
                              "width": width, "height": height, "totalBytes": len(data),
-                             "chunks": chunks})
+                             "chunks": chunks, "captureId": capture_id})
     on_transfer_start()
     for index, offset in enumerate(range(0, len(data), IMAGE_CHUNK_BYTES)):
         if cancellation.check():
@@ -344,7 +373,11 @@ def _set_request_live(connection, stdin, owner_stdout, handle, expected_type,
                       request, session, binding, approval_deadline):
     if time.monotonic() >= approval_deadline or not _live_connection(connection):
         return False
-    owner_stdout.write(json.dumps({"type": expected_type, "handle": handle}, separators=(",", ":")) + "\n")
+    command = {"type": expected_type, "handle": handle}
+    if expected_type == "before_click":
+        command.update({key: binding[key] for key in
+                        ("captureId", "targetRevision", "target", "x", "y", "grantId")})
+    owner_stdout.write(json.dumps(command, separators=(",", ":")) + "\n")
     owner_stdout.flush()
     command = _owner_message(stdin, connection, handle, expected_type + "_result",
                              time.monotonic() + OWNER_CONFIRM_SECONDS)
@@ -354,30 +387,84 @@ def _set_request_live(connection, stdin, owner_stdout, handle, expected_type,
             and time.monotonic() < approval_deadline and _live_connection(connection))
 
 
+def _capture_pixel_to_logical(x, y, geometry):
+    if not isinstance(geometry, tuple) or len(geometry) < 8:
+        raise ValueError("captured output geometry is unavailable")
+    _output_id, _serial, width, height, origin_x, origin_y, scale, transform = geometry[:8]
+    if (type(width) is not int or type(height) is not int
+            or type(origin_x) is not int or type(origin_y) is not int
+            or not 0 <= x < width or not 0 <= y < height
+            or type(scale) not in (int, float) or not math.isfinite(scale)
+            or scale <= 0 or type(transform) is not int or transform != 0):
+        raise ValueError("click target geometry is stale or unsupported")
+    return (int(origin_x + math.floor((x + 0.5) / scale)),
+            int(origin_y + math.floor((y + 0.5) / scale)))
+
+
+def _click_dispatch(target, x, y, cancel_check=None):
+    if cancel_check and cancel_check():
+        raise InterruptedError("click request was revoked")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ai"))
+    from computer_use import input as cu_input
+    cu_input.movecursor(x, y)
+    if cancel_check and cancel_check():
+        raise InterruptedError("click request was revoked")
+    cu_input.click("left", 1)
+
+
 def serve_one(connection, owner_stdin, owner_stdout, session,
-              approval_seconds=APPROVAL_SECONDS, capture_backend_factory=None):
+              approval_seconds=APPROVAL_SECONDS, capture_backend_factory=None,
+              capture_references=None, click_dispatcher=None):
     """Route one explicit approval to the owner-side capture backend only."""
     handle = None
     completed = False
     transfer_started = False
+    capture_id = None
+    click_grant_issued = False
+    peer_pid = 0
+    click_record = None
     try:
-        peer_uid, peer_pid = _peer_credentials(connection)
+        peer_uid, peer_pid, peer_start = _peer_credentials(connection)
         request = _read_one(connection)
         connection.setblocking(True)
         connection.settimeout(5.0)
         handle = uuid.uuid4().hex + uuid.uuid4().hex[:11]
+        if request["action"] == "capture_named_output":
+            capture_id = uuid.uuid4().hex
+            if capture_references is not None:
+                capture_references.clear()
+            request["captureId"] = capture_id
+        elif request["action"] == "click_named_output":
+            click_record = (capture_references or {}).get(request["capture_id"])
+            if (not click_record or time.monotonic() >= click_record["expiresAt"]
+                    or click_record["sessionId"] != session["sessionId"]
+                    or click_record["generation"] != session["generation"]
+                    or request["x"] >= click_record["width"]
+                    or request["y"] >= click_record["height"]):
+                _send_frame(connection, {"version": 1, "approved": False})
+                return
+            request["target"] = click_record["target"]
+            request["targetRevision"] = click_record["targetRevision"]
+            request["captureId"] = request["capture_id"]
         expires_at = int(time.time() * 1000 + approval_seconds * 1000)
-        owner_stdout.write(json.dumps({
+        event = {
             "type": "request",
             "handle": handle,
             "connectionId": uuid.uuid4().hex + uuid.uuid4().hex[:11],
             "peerUid": peer_uid,
             "peerPid": peer_pid,
+            "peerStart": peer_start,
             "action": request["action"],
             "target": request["target"],
             "expiresAt": expires_at,
             **({"value": request["value"]} if "value" in request else {}),
-        }, separators=(",", ":")) + "\n")
+            **({"captureId": request["captureId"]} if "captureId" in request else {}),
+            **({"targetRevision": request["targetRevision"]}
+               if request["action"] == "click_named_output" else {}),
+            **({"x": request["x"], "y": request["y"]}
+               if request["action"] == "click_named_output" else {}),
+        }
+        owner_stdout.write(json.dumps(event, separators=(",", ":")) + "\n")
         owner_stdout.flush()
         approval_deadline = time.monotonic() + approval_seconds
         decision = _owner_message(owner_stdin, connection, handle, "decision", approval_deadline)
@@ -393,14 +480,21 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
             _send_frame(connection, {"version": 1, "approved": False})
             return
         common = ("sessionId", "generation", "target", "targetRevision")
-        action_fields = (("width", "height") if request["action"] == "capture_named_output"
-                         else ("monitorIdentity", "value"))
+        action_fields = (("captureId", "width", "height")
+                         if request["action"] == "capture_named_output"
+                         else (("monitorIdentity", "value")
+                               if request["action"] == "set_monitor_brightness"
+                               else ("captureId", "x", "y", "grantId")))
         binding = {key: decision[key] for key in (*common, *action_fields)}
+        if request["action"] == "click_named_output":
+            click_grant_issued = True
         action_deadline = time.monotonic() + 25
         cancellation = RequestCancellation(connection, owner_stdin, handle, action_deadline)
         pre_action = ("before_capture" if request["action"] == "capture_named_output"
-                      else "before_brightness")
-        if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
+                      else ("before_brightness" if request["action"] == "set_monitor_brightness"
+                            else "before_click"))
+        if request["action"] != "click_named_output" and not _set_request_live(
+                connection, owner_stdin, owner_stdout, handle,
                 pre_action, request, session, binding, action_deadline):
             _send_frame(connection, {"version": 1, "approved": False})
             return
@@ -419,6 +513,31 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
                 return
             _send_frame(connection, {"version": 1, "approved": True,
                 "target": request["target"], "value": request["value"]})
+            completed = True
+            return
+        if request["action"] == "click_named_output":
+            backend_factory = capture_backend_factory or _backend_factory
+            backend = backend_factory(request["target"], cancellation.check)
+            if (getattr(backend, "geometry", None) != click_record["geometry"]
+                    or getattr(backend, "identity", None) != click_record["identity"]):
+                raise ValueError("click target changed since capture")
+            backend.check()
+            logical_x, logical_y = _capture_pixel_to_logical(
+                request["x"], request["y"], click_record["geometry"])
+            if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
+                    "before_click", request, session, binding, action_deadline):
+                raise InterruptedError("click approval was revoked")
+            backend.check()
+            if (time.monotonic() >= action_deadline or cancellation.check()
+                    or _process_start_time(peer_pid) != peer_start):
+                raise InterruptedError("click request was revoked")
+            dispatcher = click_dispatcher or _click_dispatch
+            dispatcher(request["target"], logical_x, logical_y, cancellation.check)
+            if (time.monotonic() >= action_deadline or cancellation.check()
+                    or not _live_connection(connection)):
+                raise InterruptedError("click request was revoked")
+            _send_frame(connection, {"version": 1, "approved": True,
+                "target": request["target"], "x": request["x"], "y": request["y"]})
             completed = True
             return
         factory = capture_backend_factory or _backend_factory
@@ -441,9 +560,19 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
             nonlocal transfer_started
             transfer_started = True
 
-        _send_image(connection, data, binding["width"], binding["height"],
+        _send_image(connection, data, binding["width"], binding["height"], capture_id,
                     cancellation, mark_transfer_started)
         completed = True
+        if capture_references is not None:
+            capture_references.clear()
+            capture_references[capture_id] = {
+                "captureId": capture_id, "sessionId": binding["sessionId"],
+                "generation": binding["generation"], "target": binding["target"],
+                "targetRevision": binding["targetRevision"],
+                "width": binding["width"], "height": binding["height"],
+                "geometry": tuple(backend.geometry), "identity": backend.identity,
+                "expiresAt": time.monotonic() + CAPTURE_REFERENCE_SECONDS,
+            }
     except (OSError, ValueError, TypeError, PermissionError, ConnectionError,
             subprocess.SubprocessError, struct.error):
         if not transfer_started:
@@ -454,11 +583,16 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
     finally:
         if handle is not None:
             try:
-                owner_stdout.write(json.dumps({"type": "complete", "handle": handle,
-                                              "success": completed}, separators=(",", ":")) + "\n")
+                complete_message = {"type": "complete", "handle": handle,
+                                    "success": completed}
+                if completed and capture_id:
+                    complete_message["captureId"] = capture_id
+                owner_stdout.write(json.dumps(complete_message, separators=(",", ":")) + "\n")
                 owner_stdout.flush()
             except OSError:
                 pass
+        if click_grant_issued and capture_references is not None and click_record:
+            capture_references.pop(click_record["captureId"], None)
         connection.close()
 
 
@@ -476,7 +610,7 @@ def _read_session(stdin):
 
 
 def run(socket_path, owner_stdin=None, owner_stdout=None, approval_seconds=APPROVAL_SECONDS,
-        capture_backend_factory=None):
+        capture_backend_factory=None, click_dispatcher=None):
     owner_stdin = owner_stdin or sys.stdin
     owner_stdout = owner_stdout or sys.stdout
     if len(socket_path.encode()) >= 104:
@@ -495,6 +629,7 @@ def run(socket_path, owner_stdin=None, owner_stdout=None, approval_seconds=APPRO
     poller = select.poll()
     poller.register(listener, select.POLLIN | select.POLLHUP | select.POLLERR)
     poller.register(owner_stdin.fileno(), select.POLLIN | select.POLLHUP | select.POLLERR)
+    capture_references = {}
     try:
         while not STOP:
             for fd, flags in poller.poll(100):
@@ -506,7 +641,8 @@ def run(socket_path, owner_stdin=None, owner_stdout=None, approval_seconds=APPRO
                 if fd == listener.fileno() and flags & select.POLLIN:
                     connection, _address = listener.accept()
                     serve_one(connection, owner_stdin, owner_stdout, session,
-                              approval_seconds, capture_backend_factory)
+                              approval_seconds, capture_backend_factory,
+                              capture_references, click_dispatcher)
     finally:
         listener.close()
         try:

@@ -105,8 +105,14 @@ StyledRect {
                         .arg(root.request.target)
                         .arg(root.request.geometry.width)
                         .arg(root.request.geometry.height)
-                    : qsTr("Set brightness to %1% on %2?")
-                        .arg(root.request.value).arg(root.request.target))
+                    : (root.request.action === "click.named_output"
+                        ? (root.request.adapterEnrolled
+                            ? qsTr("Approve one left click on %1 at captured image pixel (%2, %3)? This uses the latest image and requires a fresh capture for another click.")
+                                .arg(root.request.target).arg(root.request.x).arg(root.request.y)
+                            : qsTr("Enroll this local adapter and approve one left click on %1 at captured image pixel (%2, %3)? UID/PID identifies the local process session, not its executable.")
+                                .arg(root.request.target).arg(root.request.x).arg(root.request.y))
+                        : qsTr("Set brightness to %1% on %2?")
+                            .arg(root.request.value).arg(root.request.target)))
                 : ""
             color: Colors.overSurface
             font.family: Config.theme.font
@@ -172,7 +178,9 @@ StyledRect {
                 Text {
                     id: approveText
                     anchors.centerIn: parent
-                    text: qsTr("Approve once")
+                    text: root.request && root.request.action === "click.named_output"
+                        ? (root.request.adapterEnrolled ? qsTr("Approve one click") : qsTr("Enroll + approve"))
+                        : qsTr("Approve once")
                     color: Colors.overPrimary
                     font.family: Config.theme.font
                     font.pixelSize: Styling.fontSize(-2)

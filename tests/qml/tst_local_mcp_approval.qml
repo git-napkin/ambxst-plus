@@ -18,6 +18,7 @@ TestCase {
         targetRevision: 4,
         generation: 2,
         brightnessIdentity: "DP-test|model|4|100",
+        captureReferenceId: "a".repeat(32),
         outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
     })
 
@@ -102,6 +103,7 @@ TestCase {
 
     function init() {
         consent.invalidate();
+        consent.enrolledAdapter = null;
         consent.usedHandles = ({});
         consent.usedConnections = ({});
         consent.enabled = true;
@@ -120,6 +122,7 @@ TestCase {
             targetRevision: 4,
             generation: 2,
             brightnessIdentity: "DP-test|model|4|100",
+            captureReferenceId: "a".repeat(32),
             outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
         });
     }
@@ -130,6 +133,7 @@ TestCase {
             connectionId: connectionId || "B".repeat(43),
             peerUid: 1000,
             peerPid: 4321,
+            peerStart: 12345,
             action: "fake.set_brightness",
             value: 65,
             target: "DP-test",
@@ -141,8 +145,21 @@ TestCase {
     function captureRequest(handle, connectionId, expiresAt) {
         const request = brokerRequest(handle, connectionId, expiresAt);
         request.action = "fake.capture_named_output";
+        request.captureId = "a".repeat(32);
         delete request.value;
         request.geometry = { width: 1920, height: 1080 };
+        return request;
+    }
+
+    function clickRequest(handle, connectionId, expiresAt) {
+        const request = brokerRequest(handle, connectionId, expiresAt);
+        request.action = "click.named_output";
+        request.captureId = root.appContext.captureReferenceId;
+        request.x = 321;
+        request.y = 123;
+        request.width = 1920;
+        request.height = 1080;
+        delete request.value;
         return request;
     }
 
@@ -155,6 +172,7 @@ TestCase {
     function appBrightnessRequest(handle, connectionId, expiresAt) {
         return { handle: handle || "G".repeat(43),
             connectionId: connectionId || "H".repeat(43), peerUid: 1000, peerPid: 4321,
+            peerStart: 12345,
             action: "brightness.set_named_monitor", value: 73,
             monitorIdentity: "DP-test|model|4|100", target: "DP-test",
             targetRevision: 4, expiresAt: expiresAt || fakeNow + 10000 };
@@ -245,7 +263,7 @@ TestCase {
             outputIdentity: outputIdentity, outputGeometry: appContext.outputGeometry
         };
         const success = CaptureReference.complete(binding, {
-            type: "complete", handle: binding.handle, success: true
+            type: "complete", handle: binding.handle, success: true, captureId: "c".repeat(32)
         }, 7, current, fakeNow, 15000, "c".repeat(32));
         verify(success.handled);
         verify(success.reference !== null);
@@ -253,7 +271,7 @@ TestCase {
         verify(!success.clear);
 
         const canceled = CaptureReference.complete(binding, {
-            type: "complete", handle: binding.handle, success: false
+            type: "complete", handle: binding.handle, success: false, captureId: "d".repeat(32)
         }, 7, current, fakeNow, 15000, "d".repeat(32));
         verify(canceled.handled);
         verify(canceled.reference === null);
@@ -261,7 +279,7 @@ TestCase {
 
         const staleContext = Object.assign({}, current, { targetRevision: 5 });
         const stale = CaptureReference.complete(binding, {
-            type: "complete", handle: binding.handle, success: true
+            type: "complete", handle: binding.handle, success: true, captureId: "e".repeat(32)
         }, 7, staleContext, fakeNow, 15000, "e".repeat(32));
         verify(stale.handled);
         verify(stale.reference === null);
@@ -281,6 +299,45 @@ TestCase {
         verify(!consent.receiveBrokerRequest(appBrightnessRequest("K".repeat(43), "L".repeat(43))))
     }
 
+    function test_localMcpClickEnrollmentIsExplicitAndCaptureBound() {
+        const first = clickRequest("M".repeat(43), "N".repeat(43));
+        verify(consent.receiveBrokerRequest(first));
+        compare(consent.pendingRequest.captureId, root.appContext.captureReferenceId);
+        compare(consent.pendingRequest.x, 321);
+        compare(consent.pendingRequest.y, 123);
+        verify(!consent.pendingRequest.adapterEnrolled);
+        verify(consent.approve(first.handle));
+        compare(consent.enrolledAdapter.uid, 1000);
+        compare(consent.enrolledAdapter.pid, 4321);
+        compare(consent.enrolledAdapter.start, 12345);
+
+        const next = clickRequest("O".repeat(43), "P".repeat(43));
+        verify(consent.receiveBrokerRequest(next));
+        verify(consent.pendingRequest.adapterEnrolled);
+        verify(consent.approve(next.handle));
+
+        const other = clickRequest("Q".repeat(43), "R".repeat(43));
+        other.peerPid++;
+        verify(!consent.receiveBrokerRequest(other));
+    }
+
+    function test_localMcpClickRejectsStaleCaptureAndOutOfBoundsCoordinates() {
+        const changedCapture = clickRequest("S".repeat(43), "T".repeat(43));
+        changedCapture.captureId = "b".repeat(32);
+        verify(!consent.receiveBrokerRequest(changedCapture));
+
+        const outside = clickRequest("U".repeat(43), "V".repeat(43));
+        outside.x = outside.width;
+        verify(!consent.receiveBrokerRequest(outside));
+
+        const staleBeforeApproval = clickRequest("W".repeat(43), "X".repeat(43));
+        verify(consent.receiveBrokerRequest(staleBeforeApproval));
+        root.appContext = Object.assign({}, root.appContext,
+            { captureReferenceId: "d".repeat(32) });
+        verify(!consent.approve(staleBeforeApproval.handle));
+        verify(!consent.pendingRequest);
+    }
+
     function test_brightness_lock_revokes_pending_request() {
         verify(consent.receiveBrokerRequest(appBrightnessRequest()))
         verify(consent.appLockChanged(true))
@@ -293,7 +350,7 @@ TestCase {
         compare(card.request, consent.pendingRequest)
         verify(card.request !== null)
         tryCompare(card, "visible", true)
-        compare(card.request.peerLabel, "Local process session (UID 1000, PID 4321)")
+        compare(card.request.peerLabel, "Local process session (UID 1000, PID 4321, start 12345)")
         compare(card.request.action, "fake.set_brightness")
         compare(card.request.target, "DP-test")
         compare(card.request.value, 65)

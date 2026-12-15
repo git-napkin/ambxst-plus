@@ -30,7 +30,12 @@ def fake_png(width=2, height=2):
 class FakeBackend:
     def __init__(self, _target, cancel_check=None):
         self.geometry = (1, "synthetic", 2, 2, 0, 0, 1.0, 0)
+        self.identity = (1, 2, 3)
         self.cancel_check = cancel_check
+
+    def check(self):
+        if self.cancel_check and self.cancel_check():
+            raise InterruptedError("fixture backend cancelled")
 
     def capture(self):
         marker = os.environ.get("FAKE_CAPTURE_STARTED")
@@ -45,6 +50,14 @@ class FakeBackend:
 
 
 if __name__ == "__main__":
+    def fake_click(target, x, y, _cancel_check=None):
+        marker = os.environ.get("FAKE_CLICK_DISPATCH")
+        if marker:
+            import json
+            with open(marker, "w", encoding="utf-8") as stream:
+                json.dump({"target": target, "x": x, "y": y,
+                           "button": "left", "count": 1}, stream)
+
     arguments = sys.argv[1:]
     socket_path = arguments[1] if arguments[:1] == ["--socket"] else arguments[0]
-    run(socket_path, capture_backend_factory=FakeBackend)
+    run(socket_path, capture_backend_factory=FakeBackend, click_dispatcher=fake_click)

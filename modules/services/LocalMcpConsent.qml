@@ -24,6 +24,7 @@ Singleton {
     property int captureAttemptGeneration: 0
     property var _completedCaptureReference: null
     readonly property int completedCaptureReferenceTtlMs: 15000
+    readonly property int clickGrantTtlMs: 3000
 
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
@@ -107,30 +108,48 @@ Singleton {
             invalidateCompletedCaptureReference();
         }
         if (!sessionActive || !brokerReady || !payload || payload.type !== "request"
-                || !["capture_named_output", "set_monitor_brightness"].includes(payload.action))
+                || !["capture_named_output", "set_monitor_brightness", "click_named_output"].includes(payload.action))
             return false;
         const isBrightness = payload.action === "set_monitor_brightness";
+        const isClick = payload.action === "click_named_output";
         if (isBrightness && Object.values(brokerBindings).some(binding =>
                 binding.action === "brightness.set_named_monitor"
                     && ["approved", "dispatching"].includes(binding.phase)))
             return false;
         if (isBrightness && (!Number.isInteger(payload.value) || payload.value < 1 || payload.value > 100))
             return false;
-        const context = currentContext(payload.target, isBrightness ? "brightness.set_named_monitor" : "capture.named_output");
+        const action = isBrightness ? "brightness.set_named_monitor"
+            : (isClick ? "click.named_output" : "capture.named_output");
+        const context = currentContext(payload.target, action);
         if (!context)
             return false;
+        if (isClick) {
+            const reference = _completedCaptureReference;
+            if (!reference || !CaptureReference.matches(reference, currentContext(payload.target,
+                    "capture.named_output"), Date.now())
+                    || reference.reference !== payload.captureId
+                    || !Number.isInteger(payload.x) || payload.x < 0 || payload.x >= reference.width
+                    || !Number.isInteger(payload.y) || payload.y < 0 || payload.y >= reference.height) {
+                if (reference)
+                    invalidateCompletedCaptureReference();
+                return false;
+            }
+        }
         const accepted = controller.receiveBrokerRequest({
             handle: payload.handle,
             connectionId: payload.connectionId,
             peerUid: payload.peerUid,
             peerPid: payload.peerPid,
-            action: isBrightness ? "brightness.set_named_monitor" : "capture.named_output",
+            peerStart: payload.peerStart,
+            action: action,
             target: payload.target,
             targetRevision: context.targetRevision,
             expiresAt: payload.expiresAt,
             ...(isBrightness ? { value: payload.value, monitorIdentity: context.brightnessIdentity }
-                : { geometry: { width: context.outputGeometry.captureWidth,
-                    height: context.outputGeometry.captureHeight } })
+                : (isClick ? { captureId: payload.captureId, x: payload.x, y: payload.y,
+                    width: _completedCaptureReference.width, height: _completedCaptureReference.height }
+                    : { geometry: { width: context.outputGeometry.captureWidth,
+                        height: context.outputGeometry.captureHeight }, captureId: payload.captureId }))
         });
         if (!accepted)
             return false;
@@ -156,11 +175,15 @@ Singleton {
                 targetRevision: request.targetRevision,
                 outputIdentity: current.outputIdentity,
                 action: request.action,
-                width: request.geometry ? request.geometry.width : 0,
-                height: request.geometry ? request.geometry.height : 0,
+                width: request.geometry ? request.geometry.width : (request.width || 0),
+                height: request.geometry ? request.geometry.height : (request.height || 0),
                 captureAttemptGeneration: request.captureAttemptGeneration || 0,
                 monitorIdentity: request.monitorIdentity || "",
                 value: request.value || 0,
+                captureId: request.captureId || "",
+                x: request.x,
+                y: request.y,
+                grantId: "",
                 expiresAt: request.expiresAt,
                 phase: "pending"
             }
@@ -189,8 +212,17 @@ Singleton {
             && current.outputIdentity === binding.outputIdentity
             && (binding.action === "brightness.set_named_monitor"
                 ? current.brightnessIdentity === binding.monitorIdentity
-                : current.outputGeometry.captureWidth === binding.width
-                    && current.outputGeometry.captureHeight === binding.height);
+                : (binding.action === "click.named_output"
+                    ? !!root._completedCaptureReference
+                        && root.validateCompletedCaptureReference()
+                        && root._completedCaptureReference.reference === binding.captureId
+                        && binding.x >= 0 && binding.x < binding.width
+                        && binding.y >= 0 && binding.y < binding.height
+                        && current.captureReferenceId === binding.captureId
+                        && current.outputGeometry.captureWidth === binding.width
+                        && current.outputGeometry.captureHeight === binding.height
+                    : current.outputGeometry.captureWidth === binding.width
+                    && current.outputGeometry.captureHeight === binding.height));
     }
 
     function invalidateCompletedCaptureReference() {
@@ -217,7 +249,7 @@ Singleton {
             ? currentContext(binding.target, binding.action) : null;
         const result = CaptureReference.complete(binding, message, captureAttemptGeneration,
             current, Date.now(), completedCaptureReferenceTtlMs,
-            Qt.createUuid().replace(/[{}-]/g, "").toLowerCase());
+            message.captureId);
         if (!result.handled)
             return false;
         if (result.clear)
@@ -238,9 +270,15 @@ Singleton {
         if (binding.action === "brightness.set_named_monitor") {
             result.monitorIdentity = binding.monitorIdentity;
             result.value = binding.value;
+        } else if (binding.action === "click.named_output") {
+            result.captureId = binding.captureId;
+            result.x = binding.x;
+            result.y = binding.y;
+            result.grantId = binding.grantId;
         } else {
             result.width = binding.width;
             result.height = binding.height;
+            result.captureId = binding.captureId;
         }
         return result;
     }
@@ -295,6 +333,10 @@ Singleton {
             return { locked: false, sessionId: appSessionId, generation: generationSnapshot,
                 target: screen.name, targetRevision: revision,
                 outputIdentity: outputIdentity,
+                captureReferenceId: root._completedCaptureReference
+                    && root._completedCaptureReference.target === screen.name
+                    && root._completedCaptureReference.targetRevision === revision
+                    ? root._completedCaptureReference.reference : "",
                 brightnessIdentity: brightnessIdentity,
                 outputGeometry: { captureWidth: width, captureHeight: height } };
         }
@@ -324,6 +366,7 @@ Singleton {
         cancelActiveRequests();
         controller.invalidate();
         controller.enabled = false;
+        controller.enrolledAdapter = null;
         sessionActive = false;
         brokerReady = false;
         generation++;
@@ -374,6 +417,32 @@ Singleton {
                 binding || { handle: message.handle }, approved)) + "\n");
             if (!approved)
                 removeBrokerBinding(message.handle);
+        } else if (message.type === "before_click") {
+            const binding = brokerBindings[message.handle];
+            const approved = !!binding && binding.action === "click.named_output"
+                && binding.phase === "approved" && binding.grantId === message.grantId
+                && binding.captureId === message.captureId && binding.target === message.target
+                && binding.targetRevision === message.targetRevision
+                && binding.x === message.x && binding.y === message.y
+                && bindingMatchesCurrent(binding);
+            let gate = null;
+            if (approved) {
+                const grant = { type: "local_mcp.click.v1", grantId: binding.grantId,
+                    sessionId: binding.sessionId, generation: binding.generation,
+                    target: binding.target, targetRevision: binding.targetRevision,
+                    captureId: binding.captureId, x: binding.x, y: binding.y,
+                    expiresAt: binding.grantExpiresAt };
+                gate = ComputerUse.gateLocalMcpClick(grant);
+            }
+            const permitted = approved && gate && gate.allowed === true;
+            if (permitted)
+                binding.phase = "dispatching";
+            broker.write(JSON.stringify(bindingMessage("before_click_result",
+                binding || { handle: message.handle }, permitted)) + "\n");
+            if (!permitted) {
+                invalidateCompletedCaptureReference();
+                removeBrokerBinding(message.handle);
+            }
         } else if (message.type === "dispatch_brightness") {
             const binding = brokerBindings[message.handle];
             const selected = binding && binding.phase === "dispatching" && bindingMatchesCurrent(binding)
@@ -393,6 +462,9 @@ Singleton {
                 removeBrokerBinding(message.handle);
             }
         } else if (message.type === "disconnected") {
+            const binding = brokerBindings[message.handle];
+            if (binding && binding.action === "click.named_output")
+                invalidateCompletedCaptureReference();
             controller.connectionClosed(message.handle);
             removeBrokerBinding(message.handle);
         } else if (message.type === "complete") {
@@ -400,12 +472,24 @@ Singleton {
             // The broker sends success only after every image chunk was acknowledged.
             if (binding && binding.action === "capture.named_output")
                 recordCompletedCapture(binding, message);
+            if (binding && binding.action === "click.named_output")
+                invalidateCompletedCaptureReference();
             removeBrokerBinding(message.handle);
         }
     }
 
     function approve(handle) {
-        return controller.approve(handle);
+        const binding = brokerBindings[handle];
+        if (binding && binding.action === "click.named_output") {
+            binding.grantId = Qt.createUuid().replace(/[{}-]/g, "").toLowerCase();
+            binding.grantExpiresAt = Math.min(binding.expiresAt, Date.now() + clickGrantTtlMs);
+        }
+        const approved = controller.approve(handle);
+        if (!approved && binding && binding.action === "click.named_output") {
+            binding.grantId = "";
+            binding.grantExpiresAt = 0;
+        }
+        return approved;
     }
 
     function reject(handle) {
