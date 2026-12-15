@@ -1,5 +1,6 @@
 # Computer-use audit: is this the best way to do it?
 
+> Historical audit. The direct Anthropic, Gemini, and Ollama integrations and the optional Jev service described below have since been retired. Chat and computer-use selections from older versions require a one-time selection in the model picker. OpenAI-compatible endpoints remain available.
 ## GPT transport review on fork dev at `3554980a`
 
 The following observations update the older roadmap below.

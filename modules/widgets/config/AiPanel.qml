@@ -21,10 +21,7 @@ Item {
 
     readonly property var chatProviders: [
         { id: "openai", title: "OpenAI" },
-        { id: "anthropic", title: "Anthropic" },
-        { id: "gemini", title: "Gemini" },
-        { id: "openrouter", title: "OpenRouter" },
-        { id: "ollama", title: "Ollama" }
+        { id: "openrouter", title: "OpenRouter" }
     ]
 
     function persistAi() {
@@ -372,18 +369,20 @@ Item {
         function isSelected(item) {
             if (!item || !cuPicker.selectedId)
                 return false;
-            return Ai.modelIdOf(item) === cuPicker.selectedId;
+            return Ai.modelIdOf(item) === cuPicker.selectedId && Ai.routeOf(item) === Config.ai.computerUseRoute;
         }
 
         function choose(item) {
             const mid = item ? Ai.modelIdOf(item) : "";
             if (!mid)
                 return;
+            Config.ai.computerUseRoute = Ai.routeOf(item);
             Config.ai.computerUseModel = mid;
             root.persistAi();
         }
 
         function clearOverride() {
+            Config.ai.computerUseRoute = "";
             Config.ai.computerUseModel = "";
             root.persistAi();
         }
@@ -398,15 +397,10 @@ Item {
                     return qsTr("Refreshing model list…");
                 if (cuPicker.usingSpotlight)
                     return qsTr("Same as the Spotlight/chat model. Pick one below to use a different model for computer use only.");
-                let label = cuPicker.selectedId;
-                const all = cuPicker.allModels || [];
-                for (let i = 0; i < all.length; i++) {
-                    if (Ai.modelIdOf(all[i]) === cuPicker.selectedId) {
-                        label = cuPicker.itemLabel(all[i]);
-                        break;
-                    }
-                }
-                return qsTr("Computer use uses %1. Spotlight/chat is unchanged.").arg(label);
+                const selected = Ai.findComputerUseOverride();
+                if (!selected)
+                    return qsTr("Select an available computer use model or choose the Spotlight/chat model.");
+                return qsTr("Computer use uses %1.").arg(cuPicker.itemLabel(selected));
             }
             stacked: true
 
@@ -484,7 +478,6 @@ Item {
     component KeyEntry: ColumnLayout {
         id: entry
         required property string providerId
-        property bool toggleMode: false
         property string fieldPlaceholder: qsTr("Enter API key")
 
         readonly property var savedKeys: {
@@ -513,8 +506,6 @@ Item {
                         const item = savedRow.item;
                         const mask = entry.maskKey(item.api_key);
                         const label = String(item.label || "").trim();
-                        if (entry.toggleMode)
-                            return qsTr("Enabled");
                         if (label)
                             return label + " · " + mask;
                         return qsTr("Saved") + " · " + mask;
@@ -526,7 +517,7 @@ Item {
                 }
 
                 SettingsButton {
-                    text: entry.toggleMode ? qsTr("Disable") : qsTr("Remove")
+                    text: qsTr("Remove")
                     kind: "error"
                     onClicked: KeyStore.deleteKeyById(savedRow.item.id)
                 }
@@ -534,13 +525,11 @@ Item {
         }
 
         RowLayout {
-            visible: !entry.toggleMode
             Layout.fillWidth: true
             spacing: 8
 
             SettingsField {
                 id: labelField
-                visible: !entry.toggleMode
                 Layout.preferredWidth: 120
                 Layout.fillWidth: false
                 placeholder: qsTr("Label")
@@ -572,23 +561,9 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        RowLayout {
-            visible: entry.toggleMode && !entry.saved
-            Layout.fillWidth: true
-            spacing: 8
-
-            SettingsButton {
-                text: qsTr("Enable")
-                kind: "primary"
-                Layout.fillWidth: true
-                Layout.preferredWidth: 0
-                onClicked: KeyStore.setKey(entry.providerId, "enabled")
-            }
-        }
-
         function maskKey(key) {
             const value = String(key || "");
-            if (!value || value === "enabled")
+            if (!value)
                 return qsTr("Saved");
             if (value.length <= 4)
                 return "••••";
@@ -846,30 +821,6 @@ Item {
             }
 
             SettingsGroup {
-                title: "Jev"
-                description: "Optional TypeSafe judgments for routing, window focus, and extra computer-use review. Off sends nothing. Shadow scores privately. Active may take high-confidence native shortcuts; it never weakens permissions."
-
-                SettingsRow {
-                    label: "Mode"
-                    description: "Installing Ambxst[+] leaves this off"
-                    stacked: true
-                    SegmentedSwitch {
-                        currentValue: (Config.ai.jev && Config.ai.jev.mode) ? Config.ai.jev.mode : "off"
-                        model: [
-                            { value: "off", label: qsTr("Off") },
-                            { value: "shadow", label: qsTr("Shadow") },
-                            { value: "active", label: qsTr("Active") }
-                        ]
-                        onActivated: value => {
-                            if (Config.ai.jev)
-                                Config.ai.jev.mode = value;
-                            root.persistAi();
-                        }
-                    }
-                }
-            }
-
-            SettingsGroup {
                 title: "Enabled tools"
                 description: "Tools the agent can call during a session."
 
@@ -996,7 +947,6 @@ Item {
 
                     KeyEntry {
                         providerId: modelData.id
-                        toggleMode: modelData.id === "ollama"
                     }
 
                     ProviderModels {
@@ -1070,15 +1020,6 @@ Item {
                     stacked: true
                     KeyEntry {
                         providerId: "exa"
-                    }
-                }
-
-                SettingsRow {
-                    label: "TypeSafe"
-                    description: "Jev API key for optional desktop judgments"
-                    stacked: true
-                    KeyEntry {
-                        providerId: "typesafe"
                     }
                 }
             }

@@ -9,6 +9,7 @@ import qs.modules.bar.workspaces
 import qs.modules.services
 import qs.modules.components
 import qs.config
+import "../../services/MonitorGeometry.js" as MonitorGeometry
 
 Item {
     id: scrollingOverviewRoot
@@ -24,9 +25,9 @@ Item {
     // Monitor info
     property var currentScreen: null
     readonly property var monitor: currentScreen ? AxctlService.monitorFor(currentScreen) : AxctlService.focusedMonitor
-    readonly property int monitorId: monitor?.id ?? -1
+    readonly property string monitorId: String(monitor?.id ?? "")
     readonly property var monitors: CompositorData.monitors
-    readonly property var monitorData: monitors.find(m => m.id === monitorId) ?? null
+    readonly property var monitorData: monitors.find(m => String(m.id ?? "") === monitorId) ?? null
 
     readonly property string barPosition: Config.bar.position
     readonly property var barPanel: monitor ? Visibilities.getBarPanelForScreen(monitor.name) : null
@@ -157,10 +158,8 @@ Item {
     readonly property real workspaceWidth: {
         if (!monitorData)
             return 800;
-        const isRotated = (monitorData.transform % 2 === 1);
-        const monitorScale = monitorData.scale || 1.0;
-        const width = isRotated ? (monitor?.height || 1920) : (monitor?.width || 1920);
-        let scaledWidth = (width / monitorScale) * scale;
+        const width = MonitorGeometry.logicalSize(monitorData, monitor).width;
+        let scaledWidth = width * scale;
         if (barPosition === "left" || barPosition === "right") {
             scaledWidth -= barReserved * scale;
         }
@@ -170,10 +169,8 @@ Item {
     readonly property real workspaceHeight: {
         if (!monitorData)
             return 150;
-        const isRotated = (monitorData.transform % 2 === 1);
-        const monitorScale = monitorData.scale || 1.0;
-        const height = isRotated ? (monitor?.width || 1080) : (monitor?.height || 1080);
-        let scaledHeight = (height / monitorScale) * scale;
+        const height = MonitorGeometry.logicalSize(monitorData, monitor).height;
+        let scaledHeight = height * scale;
         if (barPosition === "top" || barPosition === "bottom") {
             scaledHeight -= barReserved * scale;
         }

@@ -13,8 +13,7 @@ Singleton {
     property string bundledSkills: Qt.resolvedUrl("../../assets/ai/skills").toString().replace("file://", "")
 
     property list<AiModel> models: []
-    property AiModel currentModel: models.length > 0 ? models[0] : null
-    property bool persistenceReady: false
+    property AiModel currentModel: null
     property string savedModelId: ""
     property bool isRestored: false
     property bool fetchingModels: false
@@ -79,59 +78,33 @@ Singleton {
     }
 
     onCurrentModelChanged: {
-        if (persistenceReady && currentModel && isRestored)
-            StateService.set("lastAiModel", currentModel.model);
-        if (agentReady && currentModel)
+        if (agentReady)
             writeCmd({ cmd: "set_model", model: modelPayload(currentModel) });
     }
 
+    property string savedRoute: ""
+
+    function routeOf(model) {
+        return model ? JSON.stringify([model.provider, model.model, model.key_id || model.provider]) : "";
+    }
+
+    function findRoute(id, route) {
+        for (const model of models) {
+            if (model.model === id && routeOf(model) === route)
+                return model;
+        }
+        return null;
+    }
+
     function restoreModel() {
-        const fallback = Config.ai.defaultModel || "";
-        const saved = StateService.get("lastAiModel", fallback);
-        const remapped = Config.remapDeadAiModel(saved);
-        if (remapped && remapped !== saved)
-            StateService.set("lastAiModel", remapped);
-        savedModelId = remapped || fallback;
+        savedModelId = StateService.get("lastAiModel", Config.ai.defaultModel || "");
+        savedRoute = StateService.get("lastAiRoute", "");
         tryRestore();
-        persistenceReady = true;
     }
 
     function tryRestore() {
-        if (models.length === 0)
-            return;
-        const wanted = savedModelId || Config.ai.defaultModel || "";
-        if (wanted) {
-            for (let i = 0; i < models.length; i++) {
-                const m = models[i];
-                if (root.modelIdOf(m) === wanted || m.name === wanted) {
-                    currentModel = m;
-                    isRestored = true;
-                    return;
-                }
-            }
-        }
-        const defaults = Config.ai.defaultModels;
-        if (defaults) {
-            const order = ["openai", "anthropic", "gemini", "openrouter", "ollama", "custom"];
-            for (let p = 0; p < order.length; p++) {
-                const provider = order[p];
-                const mid = root.providerDefault(provider);
-                if (!mid)
-                    continue;
-                const found = findModel(mid, provider);
-                if (found) {
-                    currentModel = found;
-                    isRestored = true;
-                    return;
-                }
-            }
-        }
-        if (currentModel)
-            isRestored = true;
-        else if (models.length > 0) {
-            currentModel = models[0];
-            isRestored = true;
-        }
+        currentModel = findRoute(savedModelId, savedRoute);
+        isRestored = !!currentModel;
     }
 
     function modelsFor(provider) {
@@ -183,14 +156,8 @@ Singleton {
         switch (String(provider).toLowerCase()) {
         case "openai":
             return defaults.openai || "";
-        case "anthropic":
-            return defaults.anthropic || "";
-        case "gemini":
-            return defaults.gemini || "";
         case "openrouter":
             return defaults.openrouter || "";
-        case "ollama":
-            return defaults.ollama || "";
         case "custom":
             return defaults.custom || "";
         default:
@@ -205,26 +172,17 @@ Singleton {
         if (!mid)
             return;
         Config.setAiProviderDefault(provider, mid);
-        currentModel = modelObj;
         savedModelId = mid;
-        if (persistenceReady)
-            StateService.set("lastAiModel", mid);
+        savedRoute = routeOf(modelObj);
+        currentModel = modelObj;
+        isRestored = true;
+        StateService.set("lastAiModel", mid);
+        StateService.set("lastAiRoute", savedRoute);
     }
 
     function selectModel(modelObj) {
-        if (!modelObj)
-            return;
-        const provider = String(modelObj.provider || "").toLowerCase();
-        if (provider)
-            root.setProviderDefault(provider, modelObj);
-        else {
-            currentModel = modelObj;
-            savedModelId = root.modelIdOf(modelObj);
-            Config.ai.defaultModel = savedModelId;
-            Config.saveAi();
-            if (persistenceReady)
-                StateService.set("lastAiModel", savedModelId);
-        }
+        if (modelObj)
+            setProviderDefault(modelObj.provider, modelObj);
     }
 
     function setModel(modelName, provider, keyId) {
@@ -233,6 +191,8 @@ Singleton {
             root.selectModel(found);
             return;
         }
+        if (provider || keyId)
+            return;
         for (let i = 0; i < models.length; i++) {
             if (models[i].name === modelName || root.modelIdOf(models[i]) === String(modelName || "")) {
                 root.selectModel(models[i]);
@@ -273,6 +233,10 @@ Singleton {
         }
         function onManualModelsJsonChanged() {
             fetchAvailableModels();
+        }
+        function onComputerUseRouteChanged() {
+            if (agentReady)
+                sendInit();
         }
         function onComputerUseModelChanged() {
             if (agentReady)
@@ -315,15 +279,7 @@ Singleton {
         const wanted = root.computerUseOverrideId();
         if (!wanted)
             return null;
-        const found = root.findModel(wanted);
-        if (found)
-            return found;
-        for (let i = 0; i < models.length; i++) {
-            const m = models[i];
-            if (root.modelIdOf(m) === wanted || (m && m.name === wanted))
-                return m;
-        }
-        return null;
+        return findRoute(wanted, Config.ai.computerUseRoute);
     }
 
     function computerUseOverridePayload() {
@@ -334,6 +290,7 @@ Singleton {
         if (found)
             return modelPayload(found);
         return {
+            unavailable: true,
             model: wanted,
             name: wanted
         };
@@ -388,13 +345,7 @@ Singleton {
             manual_models: Config.readManualModelsMap(),
             model: modelPayload(currentModel),
             computer_use_model: root.computerUseOverridePayload(),
-            context: { autoexecute_any_action: autoApprove },
-            jev: {
-                mode: (Config.ai.jev && Config.ai.jev.mode) ? Config.ai.jev.mode : "off",
-                timeoutMs: (Config.ai.jev && Config.ai.jev.timeoutMs) ? Config.ai.jev.timeoutMs : 1500,
-                confidenceThreshold: (Config.ai.jev && Config.ai.jev.confidenceThreshold != null) ? Config.ai.jev.confidenceThreshold : 0.75,
-                maxRetries: (Config.ai.jev && Config.ai.jev.maxRetries != null) ? Config.ai.jev.maxRetries : 1
-            }
+            context: { autoexecute_any_action: autoApprove }
         });
     }
 
@@ -464,10 +415,17 @@ Singleton {
         }
     }
 
+    function hasChatSelection() {
+        if (currentModel)
+            return true;
+        pushSystemMessage(qsTr("Select an available chat model before sending."));
+        return false;
+    }
+
     function sendMessage(text, attachments) {
         if ((!text || text.trim() === "") && (!attachments || attachments.length === 0))
             return;
-        if (processCommand(text))
+        if (processCommand(text) || !hasChatSelection())
             return;
         isLoading = true;
         if (ComputerUse.sessionActive)
@@ -557,6 +515,8 @@ Singleton {
     }
 
     function regenerateLast() {
+        if (!hasChatSelection())
+            return;
         let idx = -1;
         for (let i = currentChat.length - 1; i >= 0; i--) {
             if (currentChat[i].role === "assistant" || currentChat[i].role === "tool_call" || currentChat[i].role === "cu_work") {
@@ -580,6 +540,8 @@ Singleton {
     }
 
     function regenerateResponse(index) {
+        if (!hasChatSelection())
+            return;
         if (index < 0 || index >= currentChat.length)
             return;
         currentChat = currentChat.slice(0, index);
@@ -881,7 +843,7 @@ Singleton {
         if (next.length !== models.length)
             models = next;
         if (droppedCurrent || (currentModel && next.indexOf(currentModel) === -1)) {
-            currentModel = next.length > 0 ? next[0] : null;
+            currentModel = null;
             isRestored = !!currentModel;
         }
     }
@@ -892,12 +854,6 @@ Singleton {
             return "https://api.openai.com";
         case "openrouter":
             return "https://openrouter.ai/api/v1";
-        case "anthropic":
-            return "https://api.anthropic.com";
-        case "gemini":
-            return "https://generativelanguage.googleapis.com/v1beta";
-        case "ollama":
-            return "http://127.0.0.1:11434";
         case "custom":
             return Config.ai.customEndpoint || "";
         default:
@@ -910,6 +866,8 @@ Singleton {
         const extras = Config.ai.extraModels || [];
         for (let i = 0; i < extras.length; i++) {
             const item = extras[i] || {};
+            if (["anthropic", "gemini", "ollama", "jev", "typesafe"].includes(String(item.provider || "").trim().toLowerCase()))
+                continue;
             seeded.push(aiModelFactory.createObject(root, {
                 name: item.name || item.model || "custom",
                 description: item.description || "",
@@ -920,7 +878,7 @@ Singleton {
                 key_id: item.key_id || item.provider || "custom"
             }));
         }
-        const providers = ["openai", "anthropic", "gemini", "openrouter", "ollama", "custom"];
+        const providers = ["openai", "openrouter", "custom"];
         for (let p = 0; p < providers.length; p++) {
             const provider = providers[p];
             const items = Config.readManualModels(provider);
@@ -936,7 +894,7 @@ Singleton {
                     endpoint: root.manualEndpoint(provider),
                     model: mid,
                     provider: provider,
-                    requires_key: provider !== "ollama",
+                    requires_key: true,
                     key_id: provider
                 }));
             }
@@ -946,11 +904,6 @@ Singleton {
     }
 
     function ingestModels(list) {
-        const previous = currentModel ? {
-            model: currentModel.model,
-            provider: currentModel.provider,
-            key_id: currentModel.key_id || ""
-        } : null;
         const created = [];
         for (let i = 0; i < list.length; i++) {
             const item = list[i] || {};
@@ -972,14 +925,6 @@ Singleton {
         models = created;
         seedFallbackModels();
         isRestored = false;
-        if (previous) {
-            const match = findModel(previous.model, previous.provider, previous.key_id)
-                || findModel(previous.model, previous.provider);
-            if (match) {
-                currentModel = match;
-                isRestored = true;
-            }
-        }
         tryRestore();
     }
 

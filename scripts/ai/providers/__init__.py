@@ -1,25 +1,14 @@
-"""Provider factory."""
+"""Provider selection for OpenAI-compatible chat completions."""
 
-from .anthropic import AnthropicProvider
-from .gemini import GeminiProvider
-from .ollama import OllamaProvider
-from .openai import OpenAIProvider
-
-OPENAI_COMPAT = frozenset({"openai", "openrouter", "groq", "mistral", "custom", "minimax"})
+from .openai import DEFAULT_ENDPOINTS, OpenAIProvider
 
 
 def get_provider(model_spec, custom_endpoint=""):
-    spec = model_spec if isinstance(model_spec, dict) else {"model": str(model_spec)}
-    provider = (spec.get("provider") or "openai").lower()
-    endpoint = custom_endpoint or spec.get("endpoint") or ""
-    if custom_endpoint or provider in OPENAI_COMPAT:
-        return OpenAIProvider()
-    if provider == "anthropic":
-        return AnthropicProvider()
-    if provider == "gemini":
-        return GeminiProvider()
-    if provider == "ollama":
-        return OllamaProvider()
-    if endpoint:
-        return OpenAIProvider()
+    spec = model_spec if isinstance(model_spec, dict) else {}
+    provider = str(spec.get("provider") or "").strip().lower()
+    endpoint = spec.get("endpoint") or (custom_endpoint if provider == "custom" else "")
+    if not provider or provider in {"anthropic", "gemini", "ollama", "jev", "typesafe"}:
+        raise ValueError("Selected provider is unavailable. Choose a chat model in Settings.")
+    if not DEFAULT_ENDPOINTS.get(provider) and not endpoint:
+        raise ValueError("Configure an OpenAI-compatible endpoint for the selected provider.")
     return OpenAIProvider()
