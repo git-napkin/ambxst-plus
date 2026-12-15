@@ -84,14 +84,57 @@ class GrantLifecycleTests(unittest.TestCase):
             "local-client:demo", {"capture"}, "DP-1", -1, "session-abc"
         ))
 
-    def test_approval_must_match_pending_request(self):
+    def test_wrong_scope_does_not_expand_or_destroy_pending_grant(self):
         token = self.grants.request(
             "local-client:demo", {"capture"}, "DP-1", 1, "session-abc"
         )
         self.assertFalse(self.grants.approve(
             token, "local-client:demo", {"input"}, "DP-1", 1, "session-abc"
         ))
-        self.assertFalse(self.consumer.perform(token, "client", "capture", "DP-1", 1, "session-abc"))
+        self.assertEqual(self.grants.state, "pending")
+        self.assertTrue(self.grants.approve(
+            token, "local-client:demo", {"capture"}, "DP-1", 1, "session-abc"
+        ))
+
+    def test_unauthenticated_attempts_do_not_revoke_pending_or_approved_grants(self):
+        token = self.grants.request(
+            "local-client:demo", {"capture"}, "DP-1", 1, "session-abc"
+        )
+        self.assertIsNone(self.grants.request(
+            "intruder", {"input"}, "DP-2", 2, "session-other"
+        ))
+        self.assertEqual(self.grants.state, "pending")
+        self.assertFalse(self.grants.approve(
+            "wrong-token", "local-client:demo", {"capture"}, "DP-1", 1, "session-abc"
+        ))
+        self.assertEqual(self.grants.state, "pending")
+        self.assertTrue(self.grants.approve(
+            token, "local-client:demo", {"capture"}, "DP-1", 1, "session-abc"
+        ))
+        self.assertFalse(self.consumer.perform(
+            "wrong-token", "local-client:demo", "capture", "DP-1", 1, "session-abc"
+        ))
+        self.assertFalse(self.consumer.perform(
+            token, "intruder", "capture", "DP-1", 1, "session-abc"
+        ))
+        self.assertEqual(self.grants.state, "approved")
+        self.assertTrue(self.consumer.perform(
+            token, "local-client:demo", "capture", "DP-1", 1, "session-abc"
+        ))
+
+    def test_authenticated_stale_target_or_session_revokes_grant(self):
+        token = self.grant()
+        self.assertFalse(self.consumer.perform(
+            token, "local-client:demo", "capture", "output:DP-1/window:0xabc",
+            8, "session-abc"
+        ))
+        self.assertEqual(self.grants.state, "revoked")
+        token = self.grant()
+        self.assertFalse(self.consumer.perform(
+            token, "local-client:demo", "capture", "output:DP-1/window:0xabc",
+            7, "session-changed"
+        ))
+        self.assertEqual(self.grants.state, "revoked")
 
     def test_pending_request_expires_before_approval(self):
         token = self.grants.request(

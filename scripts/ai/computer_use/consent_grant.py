@@ -51,10 +51,9 @@ class GrantLifecycle:
         return self._status
 
     def request(self, caller, scope, target, target_revision, session_id, ttl_seconds=60):
-        self.revoke()
-        if not self.enabled:
+        if not self.enabled or not isinstance(caller, str) or caller not in self._trusted_callers:
             return None
-        if (caller not in self._trusted_callers or not isinstance(target, str) or not target
+        if (not isinstance(target, str) or not target
                 or type(target_revision) is not int or target_revision < 0
                 or not isinstance(session_id, str) or not session_id):
             return None
@@ -64,6 +63,8 @@ class GrantLifecycle:
             return None
         if type(ttl_seconds) not in (int, float) or not 0 < ttl_seconds <= self.MAX_TTL_SECONDS:
             return None
+
+        self.revoke()
         self._pending = Grant(
             token=secrets.token_urlsafe(32),
             caller=caller,
@@ -79,26 +80,33 @@ class GrantLifecycle:
 
     def approve(self, token, caller, scope, target, target_revision, session_id):
         pending = self._pending
-        self._pending = None
         if not self.enabled or pending is None:
-            self._status = "revoked"
             return False
         if self._clock() >= pending.expires_at:
             self._generation += 1
+            self._pending = None
             self._status = "expired"
             return False
-        if not isinstance(scope, (set, frozenset)):
-            self._status = "revoked"
+
+        authenticated = (
+            isinstance(caller, str)
+            and caller in self._trusted_callers
+            and caller == pending.caller
+            and isinstance(token, str)
+            and secrets.compare_digest(token, pending.token)
+        )
+        if not authenticated:
             return False
-        if (not isinstance(token, str)
-                or not secrets.compare_digest(token, pending.token)
-                or caller != pending.caller
-                or frozenset(scope) != pending.scope
-                or target != pending.target
+
+        if (target != pending.target
                 or target_revision != pending.target_revision
                 or session_id != pending.session_id):
-            self._status = "revoked"
+            self.revoke()
             return False
+        if not isinstance(scope, (set, frozenset)) or frozenset(scope) != pending.scope:
+            return False
+
+        self._pending = None
         self._approved = pending
         self._status = "approved"
         return True
@@ -108,20 +116,26 @@ class GrantLifecycle:
         grant = self._approved
         if not self.enabled or status != "approved" or grant is None or self._generation != grant.generation:
             return False
-        if (not isinstance(caller, str) or not isinstance(action, str)
-                or not isinstance(target, str) or type(target_revision) is not int
-                or not isinstance(session_id, str)):
-            return False
-        return (
-            isinstance(token, str)
-            and secrets.compare_digest(token, grant.token)
-            and caller == grant.caller
+
+        authenticated = (
+            isinstance(caller, str)
             and caller in self._trusted_callers
-            and action in grant.scope
-            and target == grant.target
-            and target_revision == grant.target_revision
-            and session_id == grant.session_id
+            and caller == grant.caller
+            and isinstance(token, str)
+            and secrets.compare_digest(token, grant.token)
         )
+        if not authenticated:
+            return False
+
+        if (target != grant.target
+                or type(target_revision) is not int
+                or target_revision != grant.target_revision
+                or session_id != grant.session_id):
+            self.revoke()
+            return False
+        if not isinstance(action, str) or action not in grant.scope:
+            return False
+        return True
 
     def revoke(self):
         self._generation += 1
