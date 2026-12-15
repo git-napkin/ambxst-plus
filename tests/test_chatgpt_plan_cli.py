@@ -13,7 +13,7 @@ class FakeStore(dict):
 
 
 class FakeServer:
-    def __init__(self, *_args):
+    def __init__(self, *_args, **_kwargs):
         self.attempt = type("Attempt", (), {
             "browser_url": lambda _: "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client",
             "redirect_uri": "http://127.0.0.1:1234/auth/callback",
@@ -70,7 +70,7 @@ class CliTests(unittest.TestCase):
         clock = [0.0]
         servers = []
 
-        def listener_factory(*args):
+        def listener_factory(*args, **kwargs):
             server = FakeServer(*args)
             server.callback_received = type("Event", (), {"is_set": lambda _: False})()
             server.clock = clock
