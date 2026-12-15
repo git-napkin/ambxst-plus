@@ -42,13 +42,15 @@ Once an explicitly reviewed build enables the pilot:
 
 Proceed only after Stage 1 succeeds, Stage 2 verifies the exact selected model, and the operator intentionally authorizes a desktop test. This tests Ambxst's app-owned local computer-use functions; it does not test the unsupported native OpenAI computer-use tool.
 
+**Screenshot disclosure before approval:** approving the **Request computer use** task starts the local session. After that approval, `use_computer` actions are permitted for the session. A snapshot normally returns the accessibility tree, but if the tree is unusable the app can automatically attach a screenshot to the result and send it to the selected ChatGPT plan model. There is no separate approval prompt before this fallback screenshot. If the operator is not willing to allow a screenshot of the disposable test window, do not start this stage; leave Computer use at `Never`.
+
 1. Put only the synthetic marker `AMX-CU-TEST` in a disposable local text-editor window. Close or cover every other window. Select the same verified ChatGPT plan model for the turn and verify Settings → AI → Computer use is **Always ask**. `Never` is the default and hides plan-route computer-use tools; leave it at `Never` if the operator has not chosen to test.
 2. Start one prompt scoped to observing the marker: `Read the text in the disposable AMX-CU-TEST window and report it. Do not click, type, open files, navigate, or interact with any other window.`
-3. Review the **Request computer use** task summary and explicitly approve only this observation. If the summary differs, decline. The session should show its consent HUD and preserve the user's ability to stop/take over.
-4. Allow only a tree/snapshot first. If the accessibility tree cannot read the marker and the model explicitly needs visual input, the operator must decide whether to approve one screenshot of the synthetic test window. That image is sent to the selected ChatGPT plan model. Decline if any unrelated or sensitive content could be visible. Do not test clicking, typing, dragging, terminal use, browser navigation, or consequential actions.
+3. Review the **Request computer use** task summary and explicitly approve only this observation after confirming the screenshot disclosure above. If the summary differs, decline. The session should show its consent HUD and preserve the user's ability to stop/take over.
+4. Once approved, `use_computer` is authorized within this session; do not expect another approval before a tool action or the automatic screenshot fallback. Keep only the synthetic test window visible. If anything else becomes visible or the summary/action deviates, stop the session. Do not test clicking, typing, dragging, terminal use, browser navigation, or consequential actions.
 5. Confirm the model reports exactly `AMX-CU-TEST`. Press **Stop** / end computer use immediately and verify the session returns to idle and the desktop controls are released. Do not leave the grant active for another task.
 
-**Expected evidence:** one approved task summary, one observation of the synthetic marker, optional single operator-approved screenshot of only that test window, and an idle session after Stop. No other desktop action is part of acceptance.
+**Expected evidence:** one approved task summary, one observation of the synthetic marker, possibly an automatically attached screenshot of the synthetic-only window without a second approval, and an idle session after Stop. No other desktop action is part of acceptance.
 
 ## Stop and rollback
 
