@@ -10,12 +10,15 @@ QtObject {
     property bool enabled: false
     property var contextProvider: null
     property var clock: function() { return Date.now(); }
+    property int expiryTimerIntervalOverride: -1
     property var pendingRequest: null
     property var usedHandles: ({})
     property var usedConnections: ({})
     property Timer expiryTimer: Timer {
-        interval: root.pendingRequest
-            ? Math.max(1, root.pendingRequest.expiresAt - root.clock()) : 1
+        interval: root.expiryTimerIntervalOverride >= 0
+            ? root.expiryTimerIntervalOverride
+            : (root.pendingRequest
+                ? Math.max(1, root.pendingRequest.expiresAt - root.clock()) : 1)
         repeat: false
         onTriggered: root.invalidate()
     }
@@ -111,6 +114,10 @@ QtObject {
 
     function dismiss(handle) {
         return reject(handle);
+    }
+
+    function popupDismissed() {
+        return pendingRequest ? dismiss(pendingRequest.handle) : false;
     }
 
     function connectionClosed(handle) {

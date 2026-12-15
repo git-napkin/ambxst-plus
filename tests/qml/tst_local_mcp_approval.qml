@@ -68,6 +68,7 @@ TestCase {
         consent.usedHandles = ({});
         consent.usedConnections = ({});
         consent.enabled = true;
+        consent.expiryTimerIntervalOverride = -1;
         fakeBackend.actions = [];
         decisionSpy.clear();
         fakeNow = 100000;
@@ -133,6 +134,54 @@ TestCase {
         verify(consent.receiveBrokerRequest(brokerRequest("C".repeat(43), "D".repeat(43))))
         verify(consent.connectionClosed("C".repeat(43)))
         compare(decisionSpy.count, 2)
+        compare(decisionSpy.signalArguments[1][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_escapeHandlerDismissesVisibleCardAndDenies() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        tryCompare(card, "visible", true)
+        verify(card.handleEscapeKey())
+
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_popupDismissalDeniesWithoutFakeAction() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+
+        verify(consent.popupDismissed())
+
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_expiryTimerDeniesUsingControlledClock() {
+        consent.expiryTimerIntervalOverride = 1
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        fakeNow += 20000
+        consent.expiryTimer.restart()
+
+        tryCompare(consent, "pendingRequest", null)
+
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_staleAppSessionAndGenerationDenyWithoutFakeAction() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        appContext.sessionId = "replacement-session"
+        verify(!card.approveRequest())
+        compare(decisionSpy.signalArguments[0][1], false)
+
+        verify(consent.receiveBrokerRequest(brokerRequest("C".repeat(43), "D".repeat(43))))
+        appContext.generation += 1
+        verify(!card.approveRequest())
         compare(decisionSpy.signalArguments[1][1], false)
         compare(fakeBackend.actions.length, 0)
     }

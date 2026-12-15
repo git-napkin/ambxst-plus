@@ -216,8 +216,8 @@ PanelWindow {
     }
 
     onAssistantOpenChanged: {
-        if (!assistantOpen && LocalMcpConsent.pendingRequest)
-            LocalMcpConsent.dismiss(LocalMcpConsent.pendingRequest.handle);
+        if (!assistantOpen)
+            LocalMcpConsent.popupDismissed();
         if (assistantOpen && !ComputerUse.sessionActive) {
             Qt.callLater(() => {
                 if (LocalMcpConsent.pendingRequest)

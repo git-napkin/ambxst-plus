@@ -17,7 +17,7 @@ StyledRect {
     Keys.onRightPressed: focusedAction = "approve"
     Keys.onReturnPressed: activateFocusedAction()
     Keys.onEnterPressed: activateFocusedAction()
-    Keys.onEscapePressed: rejectRequest()
+    Keys.onEscapePressed: handleEscapeKey()
     radius: Styling.popupRadius() - 8
     variant: "surface"
     implicitWidth: parent ? parent.width : 240
@@ -35,6 +35,10 @@ StyledRect {
         return consentController.reject(request.handle);
     }
 
+    function handleEscapeKey() {
+        return rejectRequest();
+    }
+
     function activateFocusedAction() {
         if (focusedAction === "approve")
             return approveRequest();
@@ -45,6 +49,15 @@ StyledRect {
         if (visible) {
             focusedAction = "reject";
             forceActiveFocus();
+        }
+    }
+
+    Shortcut {
+        sequence: "Esc"
+        enabled: root.visible
+        context: Qt.WindowShortcut
+        onActivated: {
+            root.handleEscapeKey();
         }
     }
 
