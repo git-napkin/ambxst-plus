@@ -103,7 +103,7 @@ def tool(name, description, props=None):
 
 
 class Server:
-    def __init__(self, desktop=None, capture=False, mutate=False):
+    def __init__(self, desktop=None, capture=False):
         self.desktop = desktop
         self.phase = "new"
         self.tools = [tool("version", "Read the installed source version.")]
@@ -179,14 +179,18 @@ class Server:
             print(json.dumps({"jsonrpc": "2.0", "id": ident, **reply}), file=dest, flush=True)
 
 
-if __name__ == "__main__":
+def main(argv=None, desktop_factory=Desktop, server_factory=Server, stdin=None, stdout=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--output")
     parser.add_argument("--allow-capture", action="store_true")
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     enrolled = options.allow_capture
     if enrolled != bool(options.output):
-        parser.error("pair an explicit output with at least one enrollment flag")
-    backend = Desktop(options.output, options.brightness_shell_pid) if enrolled else None
-    Server(backend, options.allow_capture).serve(
-        sys.stdin.buffer, sys.stdout)
+        parser.error("pair an explicit output with --allow-capture")
+    backend = desktop_factory(options.output) if enrolled else None
+    server_factory(backend, options.allow_capture).serve(
+        (stdin or sys.stdin).buffer, stdout or sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

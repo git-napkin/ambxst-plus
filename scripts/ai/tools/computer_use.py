@@ -171,6 +171,9 @@ def _leave_computer_use(ctx):
 
 def _require_vision(ctx):
     spec = apply_computer_use_model(ctx)
+    if spec.get("unavailable"):
+        _leave_computer_use(ctx)
+        return _error("Select an available computer use model in Settings.")
     if model_supports_vision(spec):
         return None
     _leave_computer_use(ctx)
@@ -712,10 +715,7 @@ class UseComputerTool(Tool):
     def should_autoexecute(self, ctx, args):
         if ctx.profile.computer_use == NEVER:
             return "deny"
-        from ..jev_judgments import require_critical_review
-
-        regex_critical = action_is_critical(ctx, args)
-        if require_critical_review(ctx, args, regex_critical):
+        if action_is_critical(ctx, args) or any(action_is_critical(ctx, step) for step in _steps(args)):
             return "ask"
         if ctx.computer_use_approved or ctx.profile.computer_use == ALWAYS_ALLOW or ctx.autoexecute_any_action:
             return True
@@ -742,7 +742,8 @@ class UseComputerTool(Tool):
         last = None
         for i, step in enumerate(steps):
             last = self._one(ctx, step, observe=(i == len(steps) - 1))
-            results.append(last)
+            # The agent extracts vision attachments only from the top-level result.
+            results.append({key: value for key, value in last.items() if key != "image_base64"})
             if last.get("status") == "error":
                 if len(steps) == 1:
                     return last

@@ -14,7 +14,11 @@ Item {
     id: root
 
     property var windowData
-    property var toplevel
+    readonly property var toplevel: resolvedWindow.toplevel
+    WindowToplevel {
+        id: resolvedWindow
+        windowData: root.windowData
+    }
     property var monitorData: null
     property real scale
     property real availableWorkspaceWidth

@@ -14,6 +14,7 @@ PanelWindow {
     
     // Screen property to be set by the Loader
     required property var targetScreen
+    readonly property var captureMonitor: Screenshot.monitors.find(m => m.name === targetScreen.name)
     screen: targetScreen
 
     anchors {
@@ -120,7 +121,7 @@ PanelWindow {
             close();
         } else if (screenshotPopup.currentMode === "region") {
             if (Screenshot.selectionW > 0) {
-                Screenshot.processRegion(Screenshot.selectionX, Screenshot.selectionY, Screenshot.selectionW, Screenshot.selectionH);
+                Screenshot.processRegion(Screenshot.selectionX, Screenshot.selectionY, Screenshot.selectionW, Screenshot.selectionH, screenshotPopup.targetScreen.name, screenshotPopup.screen.x, screenshotPopup.screen.y);
                 close();
             }
         } else if (screenshotPopup.currentMode === "window") {
@@ -222,8 +223,8 @@ PanelWindow {
                 delegate: Rectangle {
                     // Window coords are global logical.
                     // Map to local.
-                    x: modelData.at[0] - screenshotPopup.screen.x
-                    y: modelData.at[1] - screenshotPopup.screen.y
+                    x: modelData.at[0] - (screenshotPopup.captureMonitor?.x ?? screenshotPopup.screen.x)
+                    y: modelData.at[1] - (screenshotPopup.captureMonitor?.y ?? screenshotPopup.screen.y)
                     width: modelData.size[0]
                     height: modelData.size[1]
                     
@@ -244,7 +245,7 @@ PanelWindow {
                     TapHandler {
                         onTapped: {
                             // Pass global coords
-                            Screenshot.processRegion(modelData.at[0], modelData.at[1], modelData.size[0], modelData.size[1]);
+                            Screenshot.processRegion(modelData.at[0], modelData.at[1], modelData.size[0], modelData.size[1], screenshotPopup.targetScreen.name);
                             close();
                         }
                     }
@@ -308,7 +309,7 @@ PanelWindow {
                 selecting = false;
                 
                 if (Screenshot.selectionW > 5 && Screenshot.selectionH > 5) {
-                    Screenshot.processRegion(Screenshot.selectionX, Screenshot.selectionY, Screenshot.selectionW, Screenshot.selectionH);
+                    Screenshot.processRegion(Screenshot.selectionX, Screenshot.selectionY, Screenshot.selectionW, Screenshot.selectionH, screenshotPopup.targetScreen.name, screenshotPopup.screen.x, screenshotPopup.screen.y);
                     close();
                 }
             }

@@ -72,18 +72,12 @@ Popup {
         let p = provider.toLowerCase();
         let path = "../../assets/aiproviders/";
 
-        if (p.includes("google") || p.includes("gemini"))
-            return path + "google.svg";
         if (p.includes("openai") || p.includes("gpt"))
             return path + "openai.svg";
         if (p.includes("mistral"))
             return path + "mistral.svg";
-        if (p.includes("anthropic") || p.includes("claude"))
-            return path + "anthropic.svg";
         if (p.includes("deepseek"))
             return path + "deepseek.svg";
-        if (p.includes("ollama"))
-            return path + "ollama.svg";
         if (p.includes("openrouter"))
             return path + "openrouter.svg";
         if (p.includes("github"))

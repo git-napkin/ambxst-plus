@@ -13,6 +13,7 @@ import qs.modules.services
 import qs.modules.components
 import qs.modules.bar.workspaces
 import qs.config
+import "."
 
 Item {
     id: root
@@ -22,7 +23,7 @@ Item {
     required property real workspaceHeight
     required property real workspacePadding
     required property real scale_
-    required property int monitorId
+    required property string monitorId
     required property var monitorData
     required property string barPosition
     required property int barReserved
@@ -55,7 +56,7 @@ Item {
     // Filter windows for this workspace and monitor
     readonly property var workspaceWindows: {
         return windowList.filter(win => {
-            return (win && win.workspace ? win.workspace.id : null) === workspaceId && win.monitor === monitorId;
+            return (win && win.workspace ? win.workspace.id : null) === workspaceId && String(win.monitor ?? "") === monitorId;
         });
     }
 
@@ -274,13 +275,11 @@ Item {
                     required property var modelData
 
                     readonly property var windowData: modelData
-                    readonly property var toplevel: {
-                        const toplevels = ToplevelManager.toplevels.values;
-                        const cls = windowData.class || "";
-                        if (!cls) return null;
-                        const candidates = toplevels.filter(t => t.appId === cls);
-                        if (candidates.length <= 1) return candidates[0] || null;
-                        return candidates.find(t => t.title === (windowData.title || "")) || candidates[0];
+                    readonly property var toplevel: windowToplevel.toplevel
+
+                    WindowToplevel {
+                        id: windowToplevel
+                        windowData: windowDelegate.windowData
                     }
 
                     // Override position tracking for immediate visual update
@@ -388,7 +387,7 @@ Item {
                         color: windowDelegate.dragging ? Colors.surfaceBright : windowDelegate.hovered ? Colors.surface : Colors.background
                         border.color: windowDelegate.isSelected ? Colors.tertiary : windowDelegate.isMatched ? Styling.srItem("overprimary") : Styling.srItem("overprimary")
                         border.width: windowDelegate.isSelected ? 3 : windowDelegate.isMatched ? 2 : (windowDelegate.hovered ? 2 : 0)
-                        visible: !Config.performance.windowPreview
+                        visible: !Config.performance.windowPreview || !windowPreview.hasContent
 
                         Behavior on color {
                             enabled: (Config.animDuration !== undefined ? Config.animDuration : 0) > 0
@@ -414,7 +413,7 @@ Item {
                         }
                         sourceSize: Qt.size(iconSize, iconSize)
                         asynchronous: true
-                        visible: !Config.performance.windowPreview
+                        visible: !Config.performance.windowPreview || !windowPreview.hasContent
                         z: 10
                     }
 
