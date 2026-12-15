@@ -91,15 +91,11 @@ Singleton {
             const s = screens[i];
             const monitor = AxctlService.monitorFor(s);
             out.push({
-                name: s.name,
+                ...MonitorGeometry.monitorDescriptor(monitor, s),
                 origin_x: monitor?.x ?? s.x,
                 origin_y: monitor?.y ?? s.y,
                 width: s.width,
-                height: s.height,
-                scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio),
-                transform: monitor?.transform ?? 0,
-                captureWidth: Math.round((monitor?.width ?? s.width) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),
-                captureHeight: Math.round((monitor?.height ?? s.height) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
+                height: s.height
             });
         }
         return out;
@@ -824,12 +820,7 @@ Singleton {
         if (win && !fullScreen) {
             const at = win.at || [0, 0];
             const size = win.size || [0, 0];
-            const crop = MonitorGeometry.cropRect(at[0], at[1], size[0], size[1], {
-                logicalWidth: Number(mon.transform) % 2 === 1 ? mon.height : mon.width,
-                logicalHeight: Number(mon.transform) % 2 === 1 ? mon.width : mon.height, scale: mon.scale,
-                transform: mon.transform, captureWidth: Math.round((Number(mon.transform) % 2 === 1 ? mon.height : mon.width) * mon.scale),
-                captureHeight: Math.round((Number(mon.transform) % 2 === 1 ? mon.width : mon.height) * mon.scale)
-            }, mon.origin_x, mon.origin_y);
+            const crop = MonitorGeometry.cropRect(at[0], at[1], size[0], size[1], mon, mon.origin_x, mon.origin_y);
             opts.window_off_screen = !crop;
             if (crop) {
                 opts.cropX = crop.x;

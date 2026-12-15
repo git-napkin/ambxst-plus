@@ -58,6 +58,28 @@ assert.deepEqual(
     }, 100, 50))),
     { x: 50, y: 1289, width: 64, height: 126 }
 );
+// Axctl reports physical mode dimensions, an unrotated logical size, scale,
+// and transform. grim -s 1 returns the physical mode-sized PNG.
+const axctlMonitor = api.monitorDescriptor({
+    name: "HEADLESS-1", width: 1280, height: 720, scale: 1.25,
+    logical_width: 1024, logical_height: 576, transform: 1, x: 0, y: 0
+});
+assert.deepEqual(
+    JSON.parse(JSON.stringify(axctlMonitor)),
+    { name: "HEADLESS-1", x: 0, y: 0, scale: 1.25, transform: 1,
+      logicalWidth: 1024, logicalHeight: 576, captureWidth: 1280, captureHeight: 720 }
+);
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.logicalSize(axctlMonitor))),
+    { width: 576, height: 1024 }
+);
+assert.deepEqual(
+    JSON.parse(JSON.stringify(api.cropRect(0, 0, 576, 1024, axctlMonitor, 0, 0))),
+    { x: 0, y: 0, width: 1280, height: 720 }
+);
+assert.equal(api.captureDimensionsMatch(axctlMonitor, 1280, 720), true);
+assert.equal(api.captureDimensionsMatch(axctlMonitor, 1600, 900), false);
+
 // grim -s 1 on a rotated 1280x720 output returns the native 1280x720 buffer.
 // Map logical rotated coordinates back into that unrotated capture buffer.
 const rotatedCapture = {

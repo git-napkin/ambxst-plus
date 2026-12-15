@@ -31,6 +31,7 @@ QtObject {
     
     property var _activeWorkspaceIds: []
     property var monitors: [] // List of monitor objects
+    property var _pendingCrop: null
     
     // Selection state to synchronize UI across monitors
     property int selectionX: 0
@@ -126,13 +127,20 @@ QtObject {
                 try {
                     var rawMonitors = JSON.parse(monitorsProcess.stdout.text)
                     var normalized = rawMonitors.map(m => ({
+                        ...MonitorGeometry.monitorDescriptor({
+                            name: m.name,
+                            width: m.width,
+                            height: m.height,
+                            scale: m.scale,
+                            logical_width: m.logical_width,
+                            logical_height: m.logical_height,
+                            transform: m.metadata?.transform,
+                            x: m.metadata?.x,
+                            y: m.metadata?.y
+                        }),
                         id: m.id,
-                        name: m.name,
                         width: m.width,
                         height: m.height,
-                        scale: m.scale,
-                        logicalWidth: Number(m.logical_width) || m.width / MonitorGeometry.scaleFactor(m.scale),
-                        logicalHeight: Number(m.logical_height) || m.height / MonitorGeometry.scaleFactor(m.scale),
                         refresh_rate: m.refresh_rate,
                         focused: m.is_focused,
                         x: m.metadata ? m.metadata.x : 0,
@@ -221,6 +229,22 @@ QtObject {
         }
     }
 
+    property Process verifyCaptureProcess: Process {
+        command: ["identify", "-format", "%w %h", root._pendingCrop ? root._pendingCrop.source : ""]
+        stdout: StdioCollector {}
+        onExited: exitCode => {
+            const pending = root._pendingCrop;
+            root._pendingCrop = null;
+            const dimensions = verifyCaptureProcess.stdout.text.trim().split(/\s+/).map(Number);
+            if (exitCode !== 0 || !pending || !MonitorGeometry.captureDimensionsMatch(pending.monitor, dimensions[0], dimensions[1])) {
+                root.errorOccurred("Captured output dimensions do not match monitor geometry");
+                return;
+            }
+            cropProcess.command = ["convert", pending.source, "-crop", pending.geometry, pending.destination];
+            cropProcess.running = true;
+        }
+    }
+
     property Process copyProcess: Process {
         id: copyProcess
         command: ["bash", "-c", `cat "${root.finalPath}" | wl-copy --type image/png`]
@@ -264,15 +288,8 @@ QtObject {
              var s = qsScreens[i];
              const monitor = AxctlService.monitorFor(s);
              mappedMonitors.push({
-                 id: i, // Dummy ID
-                 name: s.name,
-                 x: monitor?.x ?? s.x,
-                 y: monitor?.y ?? s.y,
-                 logicalWidth: Number(monitor?.transform) % 2 === 1 ? s.height : s.width,
-                 logicalHeight: Number(monitor?.transform) % 2 === 1 ? s.width : s.height,
-                 scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio),
-                 captureWidth: monitor?.width ?? Math.round((Number(monitor?.transform) % 2 === 1 ? s.height : s.width) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),
-                 captureHeight: monitor?.height ?? Math.round((Number(monitor?.transform) % 2 === 1 ? s.width : s.height) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
+                 ...MonitorGeometry.monitorDescriptor(monitor, s),
+                 id: i
              });
         }
         root.monitors = mappedMonitors;
@@ -368,8 +385,8 @@ QtObject {
         
         // convert input.png -crop WxH+X+Y output.png
         var geom = `${physW}x${physH}+${physX}+${physY}`;
-        cropProcess.command = ["convert", srcPath, "-crop", geom, root.finalPath];
-        cropProcess.running = true;
+        root._pendingCrop = { monitor: m, source: srcPath, geometry: geom, destination: root.finalPath };
+        verifyCaptureProcess.running = true;
     }
 
     function processFullscreen() {

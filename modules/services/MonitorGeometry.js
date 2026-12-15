@@ -45,6 +45,39 @@ function logicalSize(monitor, screen) {
     return rotated ? { width: height, height: width } : { width, height };
 }
 
+function monitorDescriptor(monitor, screen) {
+    const scale = scaleFactor(monitor?.scale ?? screen?.devicePixelRatio);
+    const transform = Number(monitor?.transform ?? 0);
+    const rotated = Math.abs(transform) % 2 === 1;
+    const hasPhysicalSize = Number(monitor?.width) > 0 && Number(monitor?.height) > 0;
+    const physicalWidth = hasPhysicalSize
+        ? Number(monitor.width)
+        : Math.round((rotated ? screen?.height : screen?.width) * scale);
+    const physicalHeight = hasPhysicalSize
+        ? Number(monitor.height)
+        : Math.round((rotated ? screen?.width : screen?.height) * scale);
+    const logicalWidth = Number(monitor?.logicalWidth ?? monitor?.logical_width)
+        || physicalWidth / scale;
+    const logicalHeight = Number(monitor?.logicalHeight ?? monitor?.logical_height)
+        || physicalHeight / scale;
+    return {
+        name: monitor?.name ?? screen?.name ?? "",
+        x: Number(monitor?.x ?? screen?.x) || 0,
+        y: Number(monitor?.y ?? screen?.y) || 0,
+        scale,
+        transform,
+        logicalWidth,
+        logicalHeight,
+        captureWidth: physicalWidth,
+        captureHeight: physicalHeight
+    };
+}
+
+function captureDimensionsMatch(monitor, width, height) {
+    return Number(width) === Number(monitor?.captureWidth)
+        && Number(height) === Number(monitor?.captureHeight);
+}
+
 function monitorForRegion(monitors, x, y, outputName) {
     if (outputName)
         return monitors.find(monitor => monitor.name === outputName) || null;
