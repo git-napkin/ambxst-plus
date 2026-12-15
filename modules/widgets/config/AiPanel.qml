@@ -13,6 +13,49 @@ Item {
     readonly property int contentWidth: Math.min(width, maxContentWidth)
     readonly property real sideMargin: Math.max(0, (width - contentWidth) / 2)
 
+    property string planStatus: qsTr("Checking account status…")
+    property string planClientId: ""
+    property string planSubject: ""
+    property bool authBusy: false
+
+    function startPlanSignIn() {
+        runPlanCommand(["signin"]);
+    }
+
+    function runPlanCommand(args) {
+        planProcess.command = ["python3", Qt.resolvedUrl("../../../scripts/ai/chatgpt_plan_cli.py").toString().replace("file://", "")].concat(args);
+        authBusy = true;
+        planProcess.running = true;
+    }
+
+    function handlePlanOutput(line) {
+        try {
+            const result = JSON.parse(String(line || "").trim());
+            if (result.state === "waiting_for_authorization") {
+                planStatus = qsTr("Waiting for ChatGPT authorization…");
+                Qt.openUrlExternally(result.authorization_url);
+            } else if (result.state === "connected") {
+                planClientId = result.client_id || "";
+                planSubject = result.subject || "";
+                planStatus = qsTr("Connected · ChatGPT plan usage enabled");
+            } else if (result.state === "signed_out") {
+                planClientId = "";
+                planSubject = "";
+                planStatus = result.remote_revocation_confirmed === false
+                    ? qsTr("Signed out locally · remote revocation not confirmed")
+                    : qsTr("Signed out");
+            } else if (result.state === "expired") {
+                planClientId = result.client_id || "";
+                planSubject = result.subject || "";
+                planStatus = qsTr("Session expired · sign in again");
+            } else if (result.state === "unconfigured") {
+                planStatus = qsTr("Unavailable · %1").arg(result.error || qsTr("check OS keyring"));
+            }
+        } catch (e) {
+            console.warn("ChatGPT plan: invalid CLI response", e);
+        }
+    }
+
     readonly property var decideModel: [
         { value: "AgentDecides", label: "Agent decides" },
         { value: "AlwaysAllow", label: "Always allow" },
@@ -939,6 +982,42 @@ Item {
                 }
             }
 
+            SettingsGroup {
+                title: qsTr("ChatGPT plan")
+                description: qsTr("Connect a ChatGPT account for plan usage in Ambxst[+].")
+
+                SettingsRow {
+                    label: qsTr("Account")
+                    description: planStatus
+                    stacked: true
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        SettingsButton {
+                            text: authBusy ? qsTr("Working…") : qsTr("Continue with ChatGPT")
+                            enabled: !authBusy
+                            onClicked: root.startPlanSignIn()
+                        }
+                        SettingsButton {
+                            text: qsTr("Refresh status")
+                            enabled: !authBusy
+                            onClicked: root.runPlanCommand(["status"])
+                        }
+                        SettingsButton {
+                            text: qsTr("Sign out")
+                            enabled: !authBusy && planClientId !== ""
+                            onClicked: root.runPlanCommand(["signout", "--client-id", planClientId,
+                                                            "--subject", planSubject])
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    label: qsTr("Plan model route")
+                    description: qsTr("Plan-backed Responses model selection will be available after the inference route is connected.")
+                }
+            }
+
             Repeater {
                 model: root.chatProviders
                 delegate: SettingsGroup {
@@ -1025,4 +1104,20 @@ Item {
             }
         }
     }
+
+    Component.onCompleted: root.runPlanCommand(["status"])
+
+    Process {
+        id: planProcess
+        running: false
+        stdout: SplitParser {
+            onRead: data => root.handlePlanOutput(data)
+        }
+        onExited: {
+            root.authBusy = false;
+            if (exitCode !== 0 && root.planStatus.indexOf(qsTr("Unavailable")) !== 0)
+                root.planStatus = qsTr("Sign-in or account operation failed");
+        }
+    }
+
 }
