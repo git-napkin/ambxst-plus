@@ -742,7 +742,8 @@ class UseComputerTool(Tool):
         last = None
         for i, step in enumerate(steps):
             last = self._one(ctx, step, observe=(i == len(steps) - 1))
-            results.append(last)
+            # The agent extracts vision attachments only from the top-level result.
+            results.append({key: value for key, value in last.items() if key != "image_base64"})
             if last.get("status") == "error":
                 if len(steps) == 1:
                     return last
