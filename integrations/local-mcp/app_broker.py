@@ -154,10 +154,11 @@ def _live_connection(connection):
 class RequestCancellation:
     """Observe app revoke commands and socket closure during blocking work."""
 
-    def __init__(self, connection, owner_stdin, handle):
+    def __init__(self, connection, owner_stdin, handle, deadline):
         self.connection = connection
         self.owner_stdin = owner_stdin
         self.handle = handle
+        self.deadline = deadline
         self.cancelled = False
 
     def _consume_owner_control(self):
@@ -178,6 +179,9 @@ class RequestCancellation:
     def check(self, allow_client_data=False):
         if self.cancelled:
             return True
+        if time.monotonic() >= self.deadline:
+            self.cancelled = True
+            return True
         selector = select.poll()
         selector.register(self.connection, select.POLLIN | select.POLLHUP
                           | select.POLLERR | select.POLLRDHUP)
@@ -196,7 +200,7 @@ class RequestCancellation:
         return self.cancelled
 
     def wait_for_chunk_ack(self, index, timeout=5):
-        deadline = time.monotonic() + timeout
+        deadline = min(self.deadline, time.monotonic() + timeout)
         while not self.check(allow_client_data=True):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -371,8 +375,8 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
             return
         binding = {key: decision[key] for key in ("sessionId", "generation", "target",
                    "targetRevision", "width", "height")}
-        cancellation = RequestCancellation(connection, owner_stdin, handle)
         action_deadline = time.monotonic() + 25
+        cancellation = RequestCancellation(connection, owner_stdin, handle, action_deadline)
         if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
                 "before_capture", request, session, binding, action_deadline):
             _send_frame(connection, {"version": 1, "approved": False})
