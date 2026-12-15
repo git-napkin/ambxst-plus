@@ -64,9 +64,10 @@ def run(argv=None, *, store_factory=SecretService, authority_factory=Authority,
             identities = store.identities() if hasattr(store, "identities") else []
             result = status(sessions, identities[0] if identities else None)
         elif args.command == "signin":
-            server = listener_factory(host_id(config_dir))
+            server = listener_factory(host_id(config_dir), timeout=signin_timeout, monotonic=monotonic)
             with server:
                 deadline = monotonic() + signin_timeout
+                server.deadline = deadline
                 print(json.dumps({"state": "waiting_for_authorization",
                                   "authorization_url": server.attempt.browser_url(),
                                   "redirect_uri": server.attempt.redirect_uri}), file=output, flush=True)

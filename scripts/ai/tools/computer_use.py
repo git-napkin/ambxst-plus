@@ -201,6 +201,9 @@ def _begin_session(ctx, summary):
         "computer_use_session",
         {"op": "begin", "task_summary": summary or ""},
     )
+    if _cancelled(ctx, native):
+        _native(ctx, "computer_use_session", {"op": "end"})
+        return native if native.get("status") == "Cancelled" else {"type": "tool_result", "tool": "use_computer", "status": "Cancelled", "result": {"variant": "Cancelled"}}
     if native.get("status") == "error" or native.get("error"):
         return native if native.get("status") else _error(native.get("error"))
     if native.get("locked"):
@@ -397,11 +400,20 @@ def _pointer_payload(preview, logical, extra=None):
 
 
 def _with_inject(ctx, fn):
-    _native(ctx, "computer_use_session", {"op": "inject_begin"})
+    begin = _native(ctx, "computer_use_session", {"op": "inject_begin"})
     try:
+        if _cancelled(ctx, begin):
+            return begin
         return fn()
     finally:
         _native(ctx, "computer_use_session", {"op": "inject_end"})
+
+
+def _cancelled(ctx, result=None):
+    return ctx.cancelled() or (
+        isinstance(result, dict)
+        and (result.get("status") == "Cancelled" or result.get("type") == "tool_result")
+    )
 
 
 def _slim_windows(windows):
@@ -468,6 +480,8 @@ def _ensure_focus(ctx, args, warp=False, include_remembered=True):
     if warp:
         payload["warp"] = True
     native = _native(ctx, "use_computer", payload)
+    if _cancelled(ctx, native):
+        return native
     rejected = _rejected_focus(native, sel)
     if rejected:
         return rejected
@@ -733,6 +747,9 @@ class UseComputerTool(Tool):
                 ctx,
                 args.get("action_summary") or args.get("task_summary") or args.get("action") or "",
             )
+            if _cancelled(ctx, native):
+                _leave_computer_use(ctx)
+                return native
             if native.get("status") == "error" or native.get("error"):
                 return native
         steps = _steps(args)
@@ -744,6 +761,8 @@ class UseComputerTool(Tool):
             last = self._one(ctx, step, observe=(i == len(steps) - 1))
             # The agent extracts vision attachments only from the top-level result.
             results.append({key: value for key, value in last.items() if key != "image_base64"})
+            if last.get("status") == "Cancelled" or last.get("type") == "tool_result":
+                return last
             if last.get("status") == "error":
                 if len(steps) == 1:
                     return last
@@ -782,6 +801,8 @@ class UseComputerTool(Tool):
             if blocked:
                 return blocked
         gate = _native(ctx, "computer_use_session", {"op": "gate", "action": action, "summary": args.get("action_summary") or action})
+        if _cancelled(ctx, gate):
+            return gate
         if gate.get("status") == "error" or gate.get("error"):
             return gate if gate.get("status") else _error(gate.get("error"))
         if (gate.get("user_control") or gate.get("composer_focused") or gate.get("steer_open")) and action in MUTATING:
@@ -792,6 +813,8 @@ class UseComputerTool(Tool):
             result = self._dispatch(ctx, action, args)
         except Exception as exc:
             return _error(str(exc))
+        if _cancelled(ctx, result):
+            return result if isinstance(result, dict) and result.get("status") == "Cancelled" else self.cancelled()
         if not observe:
             return _maybe_shot(ctx, args, result)
         if action in ("screenshot", "snapshot", "cursor"):
@@ -805,7 +828,7 @@ class UseComputerTool(Tool):
             return _capture(ctx, args, raise_window=args.get("raise_window"))
         if action == "snapshot":
             focused = _ensure_focus(ctx, args, include_remembered=False)
-            if focused and focused.get("status") == "error":
+            if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                 return focused
             out = _ok(_snapshot_state(ctx, args))
             if args.get("screenshot") is True or out.get("tree_usable") is False:
@@ -814,7 +837,7 @@ class UseComputerTool(Tool):
             return out
         if action == "click":
             focused = _ensure_focus(ctx, args, warp=True)
-            if focused and focused.get("status") == "error":
+            if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                 return focused
             node = None
             if args.get("element_index") not in (None, "") or args.get("role") or args.get("name") or args.get("text"):
@@ -865,7 +888,7 @@ class UseComputerTool(Tool):
             return _ok(_pointer_payload(preview, (x, y)))
         if action == "scroll":
             focused = _ensure_focus(ctx, args, warp=True)
-            if focused and focused.get("status") == "error":
+            if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                 return focused
             x, y, err, _node, preview = _resolve_point(ctx, args)
             if not err and x is not None:
@@ -903,7 +926,7 @@ class UseComputerTool(Tool):
         if action == "type":
             def _type():
                 focused = _ensure_focus(ctx, args)
-                if focused and focused.get("status") == "error":
+                if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                     return focused
                 cu_input.type_text(args.get("text") or "")
                 focused_el = atspi.focused_from_nodes(getattr(ctx, "computer_use_nodes", None) or [])
@@ -916,7 +939,7 @@ class UseComputerTool(Tool):
         if action == "key":
             def _key():
                 focused = _ensure_focus(ctx, args)
-                if focused and focused.get("status") == "error":
+                if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                     return focused
                 spec = args.get("key") or args.get("keys") or ""
                 address = args.get("address") or getattr(ctx, "computer_use_focus_address", "") or ""
@@ -940,9 +963,17 @@ class UseComputerTool(Tool):
             return _ok(native)
         if action == "wait":
             ms = max(0, min(WAIT_CAP_MS, int(args.get("ms") or 0)))
-            _native(ctx, "computer_use_session", {"op": "wait_begin", "ms": ms})
+            wait = _native(ctx, "computer_use_session", {"op": "wait_begin", "ms": ms})
             try:
-                time.sleep(ms / 1000.0)
+                if _cancelled(ctx, wait):
+                    return wait
+                cancel_event = getattr(ctx, "cancel_event", None)
+                if cancel_event is not None:
+                    cancel_event.wait(ms / 1000.0)
+                else:
+                    time.sleep(ms / 1000.0)
+                if ctx.cancelled():
+                    return self.cancelled()
             finally:
                 _native(ctx, "computer_use_session", {"op": "wait_end"})
             return _ok({"waited_ms": ms})

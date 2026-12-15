@@ -56,12 +56,39 @@ class AuthorizationAttempt:
 
 
 
-def create_loopback_listener(host_id, client_id=""):
-    """Create a bound callback server and matching authorization attempt."""
+def create_loopback_listener(host_id, client_id="", timeout=300, monotonic=None):
+    """Create a callback server that closes accepted sockets at its deadline."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Timer
+    import socket
+    import time
+
+    clock = monotonic or time.monotonic
 
     class CallbackServer(HTTPServer):
         allow_reuse_address = False
+
+        def close_expired_request(self, request):
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.close_request(request)
+
+        def process_request(self, request, client_address):
+            remaining = max(0, self.deadline - clock())
+            request.settimeout(remaining)
+            timer = Timer(remaining, self.close_expired_request, args=(request,))
+            timer.daemon = True
+            timer.start()
+            try:
+                super().process_request(request, client_address)
+            finally:
+                timer.cancel()
+
+        def handle_error(self, request, client_address):
+            # Deadline closure while parsing an incomplete request is expected.
+            pass
 
     class CallbackHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -81,6 +108,7 @@ def create_loopback_listener(host_id, client_id=""):
 
     server = CallbackServer(("127.0.0.1", 0), CallbackHandler)
     server.attempt = AuthorizationAttempt(server.server_port, host_id, client_id)
+    server.deadline = clock() + timeout
     server.callback_target = None
     from threading import Event
     server.callback_received = Event()

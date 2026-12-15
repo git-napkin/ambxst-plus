@@ -51,3 +51,39 @@ class AuthorizationTests(unittest.TestCase):
         with urlopen(callback, timeout=2) as result:
             self.assertEqual(result.status, 200)
         self.assertTrue(server.callback_received.wait(1))
+
+    def test_stalled_accepted_request_is_closed_at_deadline(self):
+        import socket
+        import threading
+        import time
+        from scripts.ai.chatgpt_authorization import create_loopback_listener
+
+        server = create_loopback_listener("urn:uuid:slow", timeout=0.2)
+        server.timeout = 0.2
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        started = time.monotonic()
+        thread.start()
+        client = socket.create_connection(server.server_address, timeout=1)
+        client.settimeout(1)
+        received_close = []
+
+        def drip_request():
+            try:
+                for byte in b"GET /auth/callback HTTP/1.1\r\nHost: localhost\r\n\r\n":
+                    client.sendall(bytes([byte]))
+                    time.sleep(0.04)
+            except OSError:
+                pass
+
+        dripper = threading.Thread(target=drip_request, daemon=True)
+        dripper.start()
+        received_close.append(client.recv(1))
+        dripper.join(1)
+        self.assertEqual(received_close, [b""])
+        thread.join(1)
+        elapsed = time.monotonic() - started
+        client.close()
+        server.server_close()
+        self.assertFalse(thread.is_alive())
+        self.assertLess(elapsed, 0.8)
+        self.assertFalse(server.callback_received.is_set())
