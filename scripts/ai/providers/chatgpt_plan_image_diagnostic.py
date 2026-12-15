@@ -10,11 +10,13 @@ import base64
 import re
 import secrets
 import struct
+import time
 import zlib
 from dataclasses import dataclass
 
 
 RESPONSES_URL = "https://api.openai.com/v1/responses"
+RESULT_TTL_SECONDS = 15 * 60
 _DIGITS = {
     "0": (7, 5, 5, 5, 7), "1": (2, 6, 2, 2, 7),
     "2": (7, 1, 7, 4, 7), "3": (7, 1, 7, 1, 7),
@@ -51,6 +53,7 @@ class DiagnosticResult:
     scope: DiagnosticScope
     status: str  # "verified" or "not_verified"; neither asserts unsupported.
     detail: str
+    expires_at: float = 0
 
 
 def make_test_card_png(code: str) -> bytes:
@@ -126,7 +129,7 @@ def _is_exact_code_answer(text, code):
 
 
 def check_image_input(scope: DiagnosticScope, resolve_access_token, transport, *, user_initiated=False,
-                      code_factory=None) -> DiagnosticResult:
+                      code_factory=None, clock=time.time) -> DiagnosticResult:
     """Run with a caller-supplied fake/approved transport; never performs implicit HTTP."""
     if user_initiated is not True:
         raise DiagnosticError("Image input check requires an explicit user action.")
@@ -183,16 +186,18 @@ def check_image_input(scope: DiagnosticScope, resolve_access_token, transport, *
             close()
     matched = completed and _is_exact_code_answer("".join(chunks), code)
     if matched:
-        return DiagnosticResult(scope, "verified", "This account and model read the generated test image.")
+        return DiagnosticResult(scope, "verified", "This account and model read the generated test image.",
+                                clock() + RESULT_TTL_SECONDS)
     return DiagnosticResult(scope, "not_verified", "Image input was not verified for this account and model.")
 
 
 class DiagnosticResultCache:
     """Ephemeral identity/model/route-scoped cache, invalidated on scope changes."""
 
-    def __init__(self):
+    def __init__(self, clock=time.time):
         self.scope = None
         self.result = None
+        self.clock = clock
 
     def select_scope(self, scope):
         if scope != self.scope:
@@ -201,8 +206,10 @@ class DiagnosticResultCache:
 
     def save(self, result):
         self.select_scope(result.scope)
-        self.result = result
+        self.result = result if result.status == "verified" and result.expires_at > self.clock() else None
 
     def current(self, scope):
         self.select_scope(scope)
+        if self.result and self.result.expires_at <= self.clock():
+            self.result = None
         return self.result
