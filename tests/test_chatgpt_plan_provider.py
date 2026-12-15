@@ -1,5 +1,9 @@
 import json
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.error import HTTPError
+from unittest.mock import patch
 
 from scripts.ai.providers import get_provider
 from scripts.ai.providers.chatgpt_plan import (
@@ -20,6 +24,72 @@ class FakeStream:
 
 
 class ProviderTests(unittest.TestCase):
+    def test_authenticated_catalog_and_responses_requests_do_not_follow_redirects(self):
+        first_seen, target_seen = [], []
+
+        class TargetHandler(BaseHTTPRequestHandler):
+            def _capture(self):
+                target_seen.append((self.command, self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = _capture
+            do_POST = _capture
+
+            def log_message(self, *_args):
+                pass
+
+        target = HTTPServer(("127.0.0.1", 0), TargetHandler)
+        target_url = "http://127.0.0.1:%d/redirect-target" % target.server_port
+
+        class RedirectHandler(BaseHTTPRequestHandler):
+            def _redirect(self):
+                first_seen.append((self.command, self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", target_url)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = _redirect
+            do_POST = _redirect
+
+            def log_message(self, *_args):
+                pass
+
+        redirect = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+        redirect_url = "http://127.0.0.1:%d/models" % redirect.server_port
+        threads = [threading.Thread(target=server.serve_forever, daemon=True)
+                   for server in (target, redirect)]
+        for thread in threads:
+            thread.start()
+        try:
+            with patch("scripts.ai.providers.chatgpt_plan.MODELS_URL", redirect_url):
+                with self.assertRaises(HTTPError) as catalog_error:
+                    list_account_models("synthetic-bearer", "client", "subject")
+            self.assertEqual(catalog_error.exception.code, 302)
+            catalog_error.exception.close()
+
+            with self.assertRaises(HTTPError) as response_error:
+                ChatGPTPlanProvider._post(redirect_url, {
+                    "Authorization": "Bearer synthetic-bearer",
+                    "Content-Type": "application/json",
+                }, {"model": "synthetic-model"})
+            self.assertEqual(response_error.exception.code, 302)
+            response_error.exception.close()
+        finally:
+            for server in (redirect, target):
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
+
+        self.assertEqual(first_seen, [
+            ("GET", "/models", "Bearer synthetic-bearer"),
+            ("POST", "/models", "Bearer synthetic-bearer"),
+        ])
+        self.assertEqual(target_seen, [])
+
     def test_account_catalog_filters_to_visible_models_and_binds_account(self):
         class Reply:
             def read(self):

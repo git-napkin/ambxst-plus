@@ -17,12 +17,74 @@ Item {
     property string planClientId: ""
     property string planSubject: ""
     property bool authBusy: false
+    readonly property bool planImageDiagnosticPilotEnabled: false
+    property string planImageDiagnosticStatus: qsTr("Pilot disabled · no image was sent")
+    property var planImageDiagnosticCache: null
+    property var planImageDiagnosticPendingScope: null
+    property string activePlanCommand: ""
+
+    readonly property string planResponsesRoute: "https://api.openai.com/v1/responses"
+
+    function selectedPlanImageDiagnosticScope() {
+        const model = Ai.currentModel;
+        if (!model || String(model.provider || "").toLowerCase() !== "chatgpt_plan")
+            return null;
+        const slug = Ai.modelIdOf(model);
+        const clientId = String(model.client_id || "");
+        const subject = String(model.subject || "");
+        if (!slug || !clientId || !subject || clientId !== planClientId || subject !== planSubject)
+            return null;
+        return { client_id: clientId, subject: subject, model: slug, route: planResponsesRoute };
+    }
+
+    function imageDiagnosticScopeKey(scope) {
+        if (!scope)
+            return "";
+        return JSON.stringify([scope.client_id, scope.subject, scope.model, scope.route]);
+    }
+
+    function clearPlanImageDiagnostic(message) {
+        planImageDiagnosticCache = null;
+        planImageDiagnosticPendingScope = null;
+        if (message !== undefined)
+            planImageDiagnosticStatus = message;
+    }
+
+    function invalidatePlanImageDiagnostic() {
+        const currentKey = imageDiagnosticScopeKey(selectedPlanImageDiagnosticScope());
+        const pendingKey = imageDiagnosticScopeKey(planImageDiagnosticPendingScope);
+        const cachedKey = planImageDiagnosticCache ? planImageDiagnosticCache.scope_key : "";
+        if (pendingKey && pendingKey !== currentKey) {
+            planImageDiagnosticPendingScope = null;
+            planImageDiagnosticStatus = qsTr("Selection changed · check result discarded");
+        }
+        if (cachedKey && cachedKey !== currentKey) {
+            planImageDiagnosticCache = null;
+            planImageDiagnosticStatus = qsTr("Selection changed · previous check cleared");
+        }
+    }
+
+    function startPlanImageDiagnostic() {
+        if (!planImageDiagnosticPilotEnabled || authBusy)
+            return;
+        const scope = selectedPlanImageDiagnosticScope();
+        if (!scope) {
+            planImageDiagnosticStatus = qsTr("Select a signed-in ChatGPT plan model first");
+            return;
+        }
+        planImageDiagnosticCache = null;
+        planImageDiagnosticPendingScope = scope;
+        planImageDiagnosticStatus = qsTr("Checking image input…");
+        runPlanCommand(["image-diagnostic", "--client-id", scope.client_id,
+                        "--subject", scope.subject, "--model", scope.model]);
+    }
 
     function startPlanSignIn() {
         runPlanCommand(["signin"]);
     }
 
     function runPlanCommand(args) {
+        activePlanCommand = args.length ? String(args[0]) : "";
         planProcess.command = ["python3", Qt.resolvedUrl("../../../scripts/ai/chatgpt_plan_cli.py").toString().replace("file://", "")].concat(args);
         authBusy = true;
         planProcess.running = true;
@@ -35,21 +97,56 @@ Item {
                 planStatus = qsTr("Waiting for ChatGPT authorization…");
                 Qt.openUrlExternally(result.authorization_url);
             } else if (result.state === "connected") {
+                if (planClientId !== String(result.client_id || "") || planSubject !== String(result.subject || ""))
+                    clearPlanImageDiagnostic(qsTr("Account changed · previous image check cleared"));
                 planClientId = result.client_id || "";
                 planSubject = result.subject || "";
                 planStatus = qsTr("Connected · ChatGPT plan usage enabled");
             } else if (result.state === "signed_out") {
                 planClientId = "";
                 planSubject = "";
+                clearPlanImageDiagnostic(qsTr("Signed out · previous image check cleared"));
                 planStatus = result.remote_revocation_confirmed === false
                     ? qsTr("Signed out locally · remote revocation not confirmed")
                     : qsTr("Signed out");
             } else if (result.state === "expired") {
                 planClientId = result.client_id || "";
                 planSubject = result.subject || "";
+                clearPlanImageDiagnostic(qsTr("Session expired · image check cleared"));
                 planStatus = qsTr("Session expired · sign in again");
             } else if (result.state === "unconfigured") {
+                clearPlanImageDiagnostic(qsTr("Image check unavailable · account not ready"));
                 planStatus = qsTr("Unavailable · %1").arg(result.error || qsTr("check OS keyring"));
+            } else if (result.state === "image_diagnostic_disabled") {
+                planImageDiagnosticPendingScope = null;
+                planImageDiagnosticStatus = qsTr("Pilot disabled · no image was sent");
+            } else if (result.state === "image_diagnostic_unavailable") {
+                clearPlanImageDiagnostic(qsTr("Image check unavailable · sign in again"));
+            } else if (result.state === "image_diagnostic_result") {
+                const pendingKey = imageDiagnosticScopeKey(planImageDiagnosticPendingScope);
+                const returnedScope = {
+                    client_id: String(result.client_id || ""),
+                    subject: String(result.subject || ""),
+                    model: String(result.model || ""),
+                    route: String(result.route || "")
+                };
+                const returnedKey = imageDiagnosticScopeKey(returnedScope);
+                const currentKey = imageDiagnosticScopeKey(selectedPlanImageDiagnosticScope());
+                planImageDiagnosticPendingScope = null;
+                if (!pendingKey || pendingKey !== returnedKey || currentKey !== returnedKey) {
+                    clearPlanImageDiagnostic(qsTr("Selection changed · check result discarded"));
+                } else if (result.status === "verified" && Number(result.expires_at || 0) > Date.now() / 1000) {
+                    planImageDiagnosticCache = {
+                        scope_key: returnedKey,
+                        status: "verified",
+                        detail: String(result.detail || ""),
+                        expires_at: Number(result.expires_at)
+                    };
+                    planImageDiagnosticStatus = qsTr("Image input verified for this account and model");
+                } else {
+                    planImageDiagnosticCache = null;
+                    planImageDiagnosticStatus = String(result.detail || qsTr("Image input was not verified"));
+                }
             }
         } catch (e) {
             console.warn("ChatGPT plan: invalid CLI response", e);
@@ -1017,7 +1114,31 @@ Item {
 
                 SettingsRow {
                     label: qsTr("Plan model route")
-                    description: qsTr("Select a model from the account catalog. Plan route supports text only and has no native desktop tools.")
+                    description: qsTr("Select a model from this account's catalog. Native OpenAI computer use is not available on the ChatGPT plan route.")
+                }
+
+                SettingsRow {
+                    label: qsTr("Image input check")
+                    description: qsTr("When enabled and you press Check, one generated test image is sent using the selected ChatGPT plan. It never sends a desktop screenshot. No check runs on startup, route change, or tool call.")
+                    stacked: true
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        SettingsButton {
+                            text: root.planImageDiagnosticPilotEnabled
+                                ? qsTr("Check image input") : qsTr("Pilot disabled")
+                            enabled: root.planImageDiagnosticPilotEnabled && !root.authBusy
+                                     && root.selectedPlanImageDiagnosticScope() !== null
+                            onClicked: root.startPlanImageDiagnostic()
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.planImageDiagnosticStatus
+                            color: Colors.overSurfaceVariant
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Styling.fontSize(-1)
+                        }
+                    }
                 }
             }
 
@@ -1111,6 +1232,28 @@ Item {
 
     Component.onCompleted: root.runPlanCommand(["status"])
 
+    Connections {
+        target: Ai
+        function onCurrentModelChanged() {
+            root.invalidatePlanImageDiagnostic();
+        }
+        function onModelsChanged() {
+            root.invalidatePlanImageDiagnostic();
+        }
+    }
+
+    Timer {
+        interval: 500
+        repeat: true
+        running: root.planImageDiagnosticCache !== null
+        onTriggered: {
+            if (root.planImageDiagnosticCache
+                    && Number(root.planImageDiagnosticCache.expires_at || 0) <= Date.now() / 1000) {
+                root.clearPlanImageDiagnostic(qsTr("Image check expired · run a new check when available"));
+            }
+        }
+    }
+
     Process {
         id: planProcess
         running: false
@@ -1119,6 +1262,10 @@ Item {
         }
         onExited: {
             root.authBusy = false;
+            if (root.activePlanCommand === "image-diagnostic" && root.planImageDiagnosticPendingScope) {
+                root.clearPlanImageDiagnostic(qsTr("Image check did not complete · no result cached"));
+            }
+            root.activePlanCommand = "";
             if (exitCode !== 0 && root.planStatus.indexOf(qsTr("Unavailable")) !== 0)
                 root.planStatus = qsTr("Sign-in or account operation failed");
         }

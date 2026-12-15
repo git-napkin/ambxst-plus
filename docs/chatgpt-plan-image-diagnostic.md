@@ -8,13 +8,15 @@ The [Images and vision guide](https://developers.openai.com/api/docs/guides/imag
 
 ## Draft behavior
 
-The adjacent `chatgpt_plan_image_diagnostic.py` module is not wired into the model picker, agent, or live HTTP client. It requires an explicit `user_initiated=True`, a verified account scope, an identity-specific token resolver, and an injected transport. Tests use a fake transport only.
+Settings now shows an **Image input check** row. Its button says **Pilot disabled** and is disabled by default. The copy says that, if enabled and pressed, the check sends one generated test image using the selected ChatGPT plan and never sends a desktop screenshot. Startup, account/model route changes, and tool calls do not run the check.
 
-If a root-reviewed UI later wires it, the diagnostic should:
+The pilot is guarded by two hard-coded defaults: `PLAN_IMAGE_DIAGNOSTIC_PILOT_ENABLED = False` in the CLI and `planImageDiagnosticPilotEnabled: false` in Settings. The CLI command cannot resolve a token or call a transport while its flag is off. If a root-reviewed pilot later enables both guards, its only default transport is the existing `chatgpt_responses.Responses._post` client, which targets the public endpoint and rejects redirects; tests continue to inject a fake transport. There is no retry or replay.
+
+The diagnostic requires an explicit command triggered by the UI click, a verified account scope, and an identity-specific token resolver. Before inference, the CLI looks up the account catalog using that same bearer token and accepts only a `visibility: "list"` `chatgpt_plan` model with the exact requested slug and matching `client_id` and `subject`. Empty, arbitrary, stale, or wrong-account slugs are rejected before the image inference transport is called. It:
 
 1. Use the currently selected account identity and exact model slug, resolving the bearer token for that identity through the existing session broker.
-2. POST one small generated PNG with a fresh four-digit visual code to `https://api.openai.com/v1/responses`, with no tools, `store: false`, and `stream: true`.
+2. After the catalog check passes, POST one small generated PNG with a fresh four-digit visual code to `https://api.openai.com/v1/responses`, with no tools, `store: false`, and `stream: true`.
 3. Mark image input verified only if that same model returns the exact code visible only in the generated image. Transport errors, nonmatching output, or incomplete streams produce `not_verified`; they do not assert that the model is unsupported.
-4. Keep only an in-memory result scoped to `(client_id, subject, model_slug, route)` and clear it when any of those change.
+4. Keep only an in-memory verified result scoped to `(client_id, subject, model_slug, route)` for 15 minutes and clear it on account, model, route, sign-out, or expiry changes. A stale result is discarded if the user changes the selected model while the check is running.
 
-No desktop screenshot, file, arbitrary action, other provider, API key, native computer-use tool, or hidden automatic check belongs in this diagnostic. This draft makes no network request and has no default transport. Wire it into a user-facing control only after review of the consent text and expected plan usage.
+No desktop screenshot, file, arbitrary action, other provider, API key, native computer-use tool, or hidden automatic check belongs in this diagnostic. The pilot is off, so the current UI does not send a request and users cannot run the check yet. Root review is required before enabling it and using plan inference for a diagnostic.

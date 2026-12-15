@@ -9,6 +9,7 @@ from scripts.ai.providers.chatgpt_plan_image_diagnostic import (
     DiagnosticResult,
     DiagnosticResultCache,
     DiagnosticScope,
+    RESULT_TTL_SECONDS,
     RESPONSES_URL,
     check_image_input,
     diagnostic_request,
@@ -89,8 +90,9 @@ class PlanImageDiagnosticTests(unittest.TestCase):
         resolved_identities = []
         result = check_image_input(scope(), lambda identity: resolved_identities.append(identity) or
                                    "synthetic-oauth-bearer", fake_transport,
-                                   user_initiated=True, code_factory=lambda: "0384")
+                                   user_initiated=True, code_factory=lambda: "0384", clock=lambda: 1000)
         self.assertEqual(result.status, "verified")
+        self.assertEqual(result.expires_at, 1000 + RESULT_TTL_SECONDS)
         self.assertEqual(result.scope, scope())
         self.assertEqual(resolved_identities, [("client-a", "verified-subject-a")])
         self.assertEqual(captured["url"], RESPONSES_URL)
@@ -147,9 +149,9 @@ class PlanImageDiagnosticTests(unittest.TestCase):
         self.assertNotIn("unsupported", result.detail.lower())
 
     def test_cache_result_is_bound_to_identity_model_and_route_and_invalidated_on_change(self):
-        cache = DiagnosticResultCache()
+        cache = DiagnosticResultCache(clock=lambda: 1000)
         first = scope()
-        result = DiagnosticResult(first, "verified", "matched")
+        result = DiagnosticResult(first, "verified", "matched", expires_at=1010)
         cache.save(result)
         self.assertEqual(cache.current(first), result)
         for changed in (
@@ -160,6 +162,18 @@ class PlanImageDiagnosticTests(unittest.TestCase):
         ):
             self.assertIsNone(cache.current(changed))
         self.assertIsNone(cache.current(first))
+
+    def test_cache_expires_and_never_caches_non_verified_results(self):
+        now = [1000]
+        cache = DiagnosticResultCache(clock=lambda: now[0])
+        selected = scope()
+        verified = DiagnosticResult(selected, "verified", "matched", expires_at=1010)
+        cache.save(verified)
+        self.assertEqual(cache.current(selected), verified)
+        now[0] = 1010
+        self.assertIsNone(cache.current(selected))
+        cache.save(DiagnosticResult(selected, "not_verified", "not matched", expires_at=9999))
+        self.assertIsNone(cache.current(selected))
 
 
 if __name__ == "__main__":
