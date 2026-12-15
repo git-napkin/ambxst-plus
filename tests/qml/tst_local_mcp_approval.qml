@@ -221,6 +221,17 @@ TestCase {
         compare(fakeBackend.actions.length, 0)
     }
 
+    function test_approvalRechecksFreshLockState() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        appContext.locked = true
+
+        verify(!consent.approve("A".repeat(43)))
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
     function test_expiryAndStaleTargetDenyWithoutFakeAction() {
         verify(consent.receiveBrokerRequest(brokerRequest()))
         fakeNow += 20000
