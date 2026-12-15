@@ -2403,6 +2403,98 @@ class TestComputerUse(unittest.TestCase):
         self.assertEqual(out["status"], "error")
         self.assertIn("steer", out["error"].lower())
 
+    def test_cancelled_native_reply_stops_computer_batch(self):
+        from unittest.mock import patch
+        from ai.tools.computer_use import UseComputerTool
+
+        tool = UseComputerTool()
+        for stop_at in ("begin", "gate", "inject_begin"):
+            with self.subTest(stop_at=stop_at):
+                ctx = _ctx(".", execution_profile={"computerUse": "AlwaysAllow"})
+                calls = []
+
+                def native(_ctx, name, args):
+                    op = args.get("op")
+                    calls.append(op)
+                    return tool.cancelled() if op == stop_at else {"ok": True}
+
+                with patch("ai.tools.computer_use._native", side_effect=native), patch(
+                    "ai.tools.computer_use.cu_input.type_text"
+                ) as typed, patch("ai.tools.computer_use._snapshot_state", return_value={}) as observed:
+                    result = tool.execute(ctx, {"actions": [{"action": "type", "text": "fixture"}] * 2})
+                self.assertEqual(result["status"], "Cancelled")
+                typed.assert_not_called()
+                observed.assert_not_called()
+                self.assertEqual(calls.count(stop_at), 1)
+                if stop_at == "begin":
+                    self.assertIn("end", calls)
+                    self.assertFalse(ctx.computer_use_approved)
+
+    def test_cancelled_focus_blocks_followup_actions(self):
+        from unittest.mock import patch
+        from ai.tools.computer_use import UseComputerTool
+
+        tool = UseComputerTool()
+        actions = (
+            {"action": "snapshot"},
+            {"action": "click", "x": 10, "y": 10},
+            {"action": "scroll", "x": 10, "y": 10},
+            {"action": "type", "text": "fixture"},
+            {"action": "key", "key": "ENTER"},
+        )
+        for args in actions:
+            with self.subTest(action=args["action"]):
+                ctx = _ctx(".", execution_profile={"computerUse": "AlwaysAllow"})
+                cancelled = tool.cancelled()
+                with patch("ai.tools.computer_use._native", return_value={"ok": True}), patch(
+                    "ai.tools.computer_use._ensure_focus", return_value=cancelled
+                ), patch("ai.tools.computer_use._resolve_point") as point, patch(
+                    "ai.tools.computer_use._window_list"
+                ) as windows, patch(
+                    "ai.tools.computer_use.atspi.snapshot_tree"
+                ) as tree, patch(
+                    "ai.tools.computer_use.cu_input.click"
+                ) as click, patch(
+                    "ai.tools.computer_use.cu_input.scroll"
+                ) as scroll, patch(
+                    "ai.tools.computer_use.cu_input.type_text"
+                ) as typed, patch(
+                    "ai.tools.computer_use.cu_input.press_key"
+                ) as key:
+                    result = tool._one(ctx, args)
+                self.assertEqual(result["status"], "Cancelled")
+                point.assert_not_called()
+                windows.assert_not_called()
+                tree.assert_not_called()
+                click.assert_not_called()
+                scroll.assert_not_called()
+                typed.assert_not_called()
+                key.assert_not_called()
+
+    def test_stop_during_wait_skips_observation(self):
+        from threading import Event
+        from unittest.mock import patch
+        from ai.tools.computer_use import UseComputerTool
+
+        ctx = _ctx(".", execution_profile={"computerUse": "AlwaysAllow"})
+        ctx.cancel_event = Event()
+        ops = []
+
+        def native(_ctx, name, args):
+            ops.append(args["op"])
+            if args["op"] == "wait_begin":
+                ctx.cancel_event.set()
+            return {"ok": True}
+
+        with patch("ai.tools.computer_use._native", side_effect=native), patch(
+            "ai.tools.computer_use.time.sleep"
+        ) as slept, patch("ai.tools.computer_use._snapshot_state", return_value={}) as observed:
+            result = UseComputerTool()._one(ctx, {"action": "wait", "ms": 5000})
+        self.assertEqual(result["status"], "Cancelled")
+        slept.assert_not_called()
+        observed.assert_not_called()
+        self.assertEqual(ops, ["gate", "wait_begin", "wait_end"])
+
     def test_wait_notifies_qml_countdown(self):
         from unittest.mock import patch
         from ai.tools.computer_use import UseComputerTool
