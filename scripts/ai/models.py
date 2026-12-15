@@ -190,6 +190,8 @@ def model_supports_vision(spec):
     `architecture.modality` / `input_modalities` wins when present. Router
     aliases are never blocked solely because the id is `auto`.
     """
+    if provider_of(spec) == "chatgpt_plan" and isinstance(spec, dict):
+        return spec.get("accepts_images") is True
     mid = canonical_model_id(spec)
     if not mid and not model_id_of(spec):
         return False

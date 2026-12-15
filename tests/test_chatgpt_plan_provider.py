@@ -94,11 +94,47 @@ class ProviderTests(unittest.TestCase):
             get_provider({"provider": "chatgpt_plan", "endpoint": "https://custom.example/v1"}),
             ChatGPTPlanProvider)
 
-    def test_plan_model_is_marked_text_only_for_computer_use_gate(self):
+    def test_normalized_plan_model_hits_production_computer_use_vision_gate(self):
+        import io
+        from scripts.ai.agent import Agent
         from scripts.ai.models import model_supports_vision
-        self.assertFalse(model_supports_vision({
-            "provider": "chatgpt_plan", "accepts_images": False,
-        }))
+
+        catalog_model = list_account_models(
+            "fake-catalog-token", "client-text", "subject-text",
+            lambda *_args, **_kwargs: type("Reply", (), {
+                "read": lambda self: json.dumps({"models": [{
+                    "slug": "gpt-text-only", "display_name": "Text model", "visibility": "list"
+                }]}).encode(),
+                "close": lambda self: None,
+            })(),
+        )[0]
+        normalized = {
+            "model": catalog_model["model"],
+            "provider": catalog_model["provider"],
+            "client_id": catalog_model["client_id"],
+            "subject": catalog_model["subject"],
+            "accepts_images": catalog_model["accepts_images"],
+        }
+        self.assertTrue(normalized["model"])
+        self.assertFalse(model_supports_vision(normalized))
+
+        agent = Agent(stdin=io.StringIO(), stdout=io.StringIO())
+        events = []
+        agent.emit = events.append
+        agent._apply_sampling = lambda _payload: None
+        agent.computer_use_approved = True
+        agent.ctx.computer_use_approved = True
+        agent.ctx._chat_model = dict(normalized)
+        agent.ctx.model = dict(normalized)
+        agent.ctx.computer_use_model = {}
+        agent._clear_computer_use = lambda: setattr(agent, "computer_use_approved", False)
+
+        agent.handle_command({"cmd": "set_model", "model": normalized})
+
+        self.assertFalse(agent.computer_use_approved)
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("requires a vision-capable model", events[0]["error"])
+        self.assertEqual(agent._tool_schemas(), [])
 
     def test_agent_plan_model_never_falls_back_to_keystore_api_key(self):
         from scripts.ai.agent import Agent
