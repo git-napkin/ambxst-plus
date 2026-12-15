@@ -1,8 +1,9 @@
 """ChatGPT plan Responses route. OAuth access tokens only, with no API-key fallback."""
 import json
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
+from ..chatgpt_responses import open_no_redirect
 from .base import Provider
 
 MODELS_URL = "https://api.openai.com/v1/models"
@@ -29,7 +30,7 @@ def normalize_plan_model(item, client_id, subject):
 
 def list_account_models(access_token, client_id, subject, transport=None):
     request = Request(MODELS_URL, headers={"Authorization": "Bearer " + access_token})
-    response = (transport or urlopen)(request, timeout=30)
+    response = (transport or open_no_redirect)(request, timeout=30)
     try:
         data = json.loads(response.read().decode("utf-8"))
     finally:
@@ -58,7 +59,7 @@ class ChatGPTPlanProvider(Provider):
     def _post(url, headers, body):
         request = Request(url, data=json.dumps(body).encode(),
                           headers=headers, method="POST")
-        return urlopen(request, timeout=90)
+        return open_no_redirect(request, timeout=90)
 
     def stream_chat(self, messages, tools, temperature, max_tokens, model, api_key, endpoint=""):
         if not api_key:

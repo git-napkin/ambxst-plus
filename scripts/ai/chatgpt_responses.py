@@ -15,6 +15,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def open_no_redirect(request, timeout):
+    """Open an authenticated plan request without following any redirect."""
+    return build_opener(NoRedirect).open(request, timeout=timeout)
+
+
 class Responses:
     def __init__(self, transport=None):
         self.transport = transport or self._post
@@ -23,7 +28,7 @@ class Responses:
     def _post(url, headers, body):
         request = Request(url, data=json.dumps(body).encode(),
                           headers=headers, method="POST")
-        return build_opener(NoRedirect).open(request, timeout=60)
+        return open_no_redirect(request, timeout=60)
 
     def stream(self, access_token, model, input_items, instructions="", tools=()):
         body = {"model": model, "input": input_items, "instructions": instructions,
