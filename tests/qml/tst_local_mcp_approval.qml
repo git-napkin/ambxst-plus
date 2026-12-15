@@ -230,6 +230,44 @@ TestCase {
             15000, "not-opaque") === null);
     }
 
+    function test_brokerCompletionCommitsOnlySuccessfulCurrentCapture() {
+        const outputIdentity = "synthetic-output-identity";
+        const binding = {
+            handle: "synthetic-capture-handle", action: "capture.named_output",
+            phase: "complete", captureAttemptGeneration: 7,
+            sessionId: appContext.sessionId, generation: appContext.generation,
+            target: appContext.target, targetRevision: appContext.targetRevision,
+            outputIdentity: outputIdentity, width: 1920, height: 1080
+        };
+        const current = {
+            locked: false, sessionId: binding.sessionId, generation: binding.generation,
+            target: binding.target, targetRevision: binding.targetRevision,
+            outputIdentity: outputIdentity, outputGeometry: appContext.outputGeometry
+        };
+        const success = CaptureReference.complete(binding, {
+            type: "complete", handle: binding.handle, success: true
+        }, 7, current, fakeNow, 15000, "c".repeat(32));
+        verify(success.handled);
+        verify(success.reference !== null);
+        compare(success.reference.reference, "c".repeat(32));
+        verify(!success.clear);
+
+        const canceled = CaptureReference.complete(binding, {
+            type: "complete", handle: binding.handle, success: false
+        }, 7, current, fakeNow, 15000, "d".repeat(32));
+        verify(canceled.handled);
+        verify(canceled.reference === null);
+        verify(canceled.clear);
+
+        const staleContext = Object.assign({}, current, { targetRevision: 5 });
+        const stale = CaptureReference.complete(binding, {
+            type: "complete", handle: binding.handle, success: true
+        }, 7, staleContext, fakeNow, 15000, "e".repeat(32));
+        verify(stale.handled);
+        verify(stale.reference === null);
+        verify(stale.clear);
+    }
+
     function test_brightness_requires_exact_target_identity_and_approval() {
         verify(consent.receiveBrokerRequest(appBrightnessRequest()))
         compare(consent.pendingRequest.target, "DP-test")

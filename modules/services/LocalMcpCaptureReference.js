@@ -62,3 +62,15 @@ function commit(binding, success, latestCaptureAttempt, current, now, ttlMs, opa
     });
 }
 
+function complete(binding, message, latestCaptureAttempt, current, now, ttlMs, opaqueReference) {
+    if (!binding || binding.action !== "capture.named_output"
+            || !message || message.type !== "complete" || message.handle !== binding.handle)
+        return { handled: false, reference: null, clear: false };
+    if (binding.captureAttemptGeneration !== latestCaptureAttempt)
+        return { handled: true, reference: null, clear: false };
+    if (message.success !== true || binding.phase !== "complete")
+        return { handled: true, reference: null, clear: true };
+    const reference = commit(binding, true, latestCaptureAttempt, current, now, ttlMs,
+        opaqueReference);
+    return { handled: true, reference: reference, clear: !reference };
+}

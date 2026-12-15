@@ -210,20 +210,21 @@ Singleton {
         return true;
     }
 
-    function recordCompletedCapture(binding, success) {
-        if (!binding || binding.action !== "capture.named_output"
-                || binding.captureAttemptGeneration !== captureAttemptGeneration
-                || !sessionActive || !brokerReady || GlobalStates.lockscreenVisible)
+    function recordCompletedCapture(binding, message) {
+        if (!binding || binding.action !== "capture.named_output")
             return false;
-        const current = currentContext(binding.target, binding.action);
-        const reference = CaptureReference.commit(binding, success, captureAttemptGeneration,
+        const current = sessionActive && brokerReady && !GlobalStates.lockscreenVisible
+            ? currentContext(binding.target, binding.action) : null;
+        const result = CaptureReference.complete(binding, message, captureAttemptGeneration,
             current, Date.now(), completedCaptureReferenceTtlMs,
             Qt.createUuid().replace(/[{}-]/g, "").toLowerCase());
-        if (!reference) {
-            invalidateCompletedCaptureReference();
+        if (!result.handled)
             return false;
-        }
-        _completedCaptureReference = reference;
+        if (result.clear)
+            invalidateCompletedCaptureReference();
+        if (!result.reference)
+            return false;
+        _completedCaptureReference = result.reference;
         completedCaptureReferenceTimer.restart();
         return true;
     }
@@ -396,13 +397,9 @@ Singleton {
             removeBrokerBinding(message.handle);
         } else if (message.type === "complete") {
             const binding = brokerBindings[message.handle];
-            if (binding && binding.action === "capture.named_output") {
-                // The broker sends success only after every image chunk was acknowledged.
-                if (message.success === true && binding.phase === "complete")
-                    recordCompletedCapture(binding, true);
-                else if (binding.captureAttemptGeneration === captureAttemptGeneration)
-                    invalidateCompletedCaptureReference();
-            }
+            // The broker sends success only after every image chunk was acknowledged.
+            if (binding && binding.action === "capture.named_output")
+                recordCompletedCapture(binding, message);
             removeBrokerBinding(message.handle);
         }
     }
