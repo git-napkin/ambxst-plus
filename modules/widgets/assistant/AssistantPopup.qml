@@ -38,7 +38,7 @@ PanelWindow {
     readonly property int overlayMargin: 24
     readonly property int barHeight: bar.implicitHeight
     readonly property int maxBodyHeight: Math.round(height * 0.6) - 56
-    readonly property int stackGap: (idleList.visible || transcript.visible) ? 8 : 0
+    readonly property int stackGap: (localMcpCard.visible || idleList.visible || transcript.visible) ? 8 : 0
 
     visible: assistantOpen && !ComputerUse.sessionActive
     exclusionMode: ExclusionMode.Ignore
@@ -163,13 +163,22 @@ PanelWindow {
             y: assistantPopup.overlayFromBottom ? bar.y - height - assistantPopup.stackGap : bar.height + assistantPopup.stackGap
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width
-            height: idleList.visible ? idleList.implicitHeight : (transcript.visible ? transcript.height : 0)
+            height: (localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0)
+                + (idleList.visible ? idleList.implicitHeight : (transcript.visible ? transcript.height : 0))
+
+            LocalMcpApprovalCard {
+                id: localMcpCard
+                anchors.top: parent.top
+                width: parent.width
+                consentController: LocalMcpConsent
+            }
 
             AssistantIdleList {
                 id: idleList
                 anchors.top: parent.top
+                y: localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0
                 width: parent.width
-                visible: Ai.currentChat.length === 0 && !Ai.isLoading && implicitHeight > 0
+                visible: !localMcpCard.visible && Ai.currentChat.length === 0 && !Ai.isLoading && implicitHeight > 0
                 filterText: bar.inputText
                 onActivated: item => bar.activateIdle(item)
             }
@@ -177,6 +186,7 @@ PanelWindow {
             AssistantTranscript {
                 id: transcript
                 anchors.top: parent.top
+                y: localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0
                 width: parent.width
                 height: Math.min(contentHeight, assistantPopup.maxBodyHeight)
                 visible: Ai.currentChat.length > 0 || Ai.isLoading
@@ -197,9 +207,24 @@ PanelWindow {
         }
     }
 
+    Connections {
+        target: LocalMcpConsent
+        function onPendingRequestChanged() {
+            if (LocalMcpConsent.pendingRequest && !assistantPopup.assistantOpen)
+                Qt.callLater(() => Visibilities.setActiveModule("assistant"));
+        }
+    }
+
     onAssistantOpenChanged: {
+        if (!assistantOpen)
+            LocalMcpConsent.popupDismissed();
         if (assistantOpen && !ComputerUse.sessionActive) {
-            Qt.callLater(() => bar.focusInput());
+            Qt.callLater(() => {
+                if (LocalMcpConsent.pendingRequest)
+                    localMcpCard.forceActiveFocus();
+                else
+                    bar.focusInput();
+            });
         }
     }
 

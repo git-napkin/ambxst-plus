@@ -1,0 +1,163 @@
+import QtQml
+import QtQuick
+
+// QML state boundary for a broker request. The broker handle must be minted
+// by the app-owned broker and delivered over its private stdio channel.
+// This controller never executes a desktop operation itself.
+QtObject {
+    id: root
+
+    property bool enabled: false
+    property var contextProvider: null
+    property var clock: function() { return Date.now(); }
+    property int expiryTimerIntervalOverride: -1
+    property var pendingRequest: null
+    property var usedHandles: ({})
+    property var usedConnections: ({})
+    onEnabledChanged: {
+        if (!enabled)
+            invalidate();
+    }
+    property Timer expiryTimer: Timer {
+        interval: root.expiryTimerIntervalOverride >= 0
+            ? root.expiryTimerIntervalOverride
+            : (root.pendingRequest
+                ? Math.max(1, root.pendingRequest.expiresAt - root.clock()) : 1)
+        repeat: false
+        onTriggered: root.invalidate()
+    }
+
+    signal brokerDecision(var handle, bool approved)
+    signal fakeActionApproved(var request)
+
+    function _opaqueHandle(value) {
+        return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+    }
+
+    function _contextMatches(request) {
+        if (typeof contextProvider !== "function")
+            return false;
+        const current = contextProvider();
+        return !!current
+            && current.locked === false
+            && current.sessionId === request.appSessionId
+            && current.target === request.target
+            && Number.isInteger(current.targetRevision)
+            && current.targetRevision === request.targetRevision
+            && current.generation === request.generation;
+    }
+
+    function receiveBrokerRequest(payload) {
+        if (!enabled || pendingRequest || !payload || typeof payload !== "object")
+            return false;
+        if (!_opaqueHandle(payload.handle) || !_opaqueHandle(payload.connectionId)
+                || payload.handle === payload.connectionId
+                || usedHandles[payload.handle] || usedConnections[payload.connectionId]
+                || !Number.isInteger(payload.peerUid) || payload.peerUid < 0
+                || !Number.isInteger(payload.peerPid) || payload.peerPid <= 0
+                || payload.action !== "fake.set_brightness"
+                || !Number.isInteger(payload.value) || payload.value < 10 || payload.value > 100
+                || typeof payload.target !== "string" || !payload.target
+                || payload.target.length > 128
+                || !Number.isInteger(payload.targetRevision) || payload.targetRevision < 0
+                || !Number.isFinite(payload.expiresAt))
+            return false;
+
+        const now = clock();
+        if (payload.expiresAt <= now || payload.expiresAt > now + 60000)
+            return false;
+        if (typeof contextProvider !== "function")
+            return false;
+        const current = contextProvider();
+        if (!current || current.locked !== false || current.target !== payload.target
+                || current.targetRevision !== payload.targetRevision
+                || !Number.isInteger(current.targetRevision)
+                || typeof current.sessionId !== "string" || !current.sessionId
+                || !Number.isInteger(current.generation))
+            return false;
+
+        pendingRequest = {
+            handle: payload.handle,
+            connectionId: payload.connectionId,
+            peerUid: payload.peerUid,
+            peerPid: payload.peerPid,
+            peerLabel: "Local process session (UID " + payload.peerUid
+                + ", PID " + payload.peerPid + ")",
+            action: payload.action,
+            value: payload.value,
+            target: current.target,
+            targetRevision: current.targetRevision,
+            appSessionId: current.sessionId,
+            generation: current.generation,
+            expiresAt: payload.expiresAt,
+            connectionOpen: true
+        };
+        expiryTimer.restart();
+        return true;
+    }
+
+    function approve(handle) {
+        const request = pendingRequest;
+        if (!request || typeof handle !== "string" || handle !== request.handle)
+            return false;
+        if (clock() >= request.expiresAt || !request.connectionOpen
+                || !_contextMatches(request)) {
+            _resolve(request, false);
+            return false;
+        }
+        _resolve(request, true);
+        return true;
+    }
+
+    function reject(handle) {
+        const request = pendingRequest;
+        if (!request || typeof handle !== "string" || handle !== request.handle)
+            return false;
+        _resolve(request, false);
+        return true;
+    }
+
+    function dismiss(handle) {
+        return reject(handle);
+    }
+
+    function popupDismissed() {
+        return pendingRequest ? dismiss(pendingRequest.handle) : false;
+    }
+
+    function appLockChanged(locked) {
+        if (locked === true)
+            return invalidate();
+        return false;
+    }
+
+    function connectionClosed(handle) {
+        const request = pendingRequest;
+        if (!request || typeof handle !== "string" || handle !== request.handle)
+            return false;
+        request.connectionOpen = false;
+        _resolve(request, false);
+        return true;
+    }
+
+    function invalidate() {
+        if (!pendingRequest)
+            return false;
+        _resolve(pendingRequest, false);
+        return true;
+    }
+
+    function _resolve(request, approved) {
+        if (pendingRequest !== request)
+            return false;
+        expiryTimer.stop();
+        usedHandles[request.handle] = true;
+        usedConnections[request.connectionId] = true;
+        pendingRequest = null;
+        brokerDecision(request.handle, approved === true);
+        if (approved === true)
+            fakeActionApproved(request);
+        return true;
+    }
+
+}

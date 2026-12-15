@@ -46,8 +46,12 @@ class BrokerFixtureTests(unittest.TestCase):
         value.update(overrides)
         return json.dumps(value, separators=(",", ":")).encode()
 
-    def run_channel(self, payload, approve=None, expected_pid=None, close_during_approval=False):
+    def run_channel(self, payload, approve=None, expected_pid=None,
+                    close_during_approval=False, close_fd=os.close):
         broker, client = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        # Arm credentials before a peer can enqueue data; late SO_PASSCRED can
+        # produce the kernel's unauthenticated pid=0 default credentials.
+        broker.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
 
         def operator_approval(prompt):
             self.approvals.append(prompt)
@@ -67,6 +71,7 @@ class BrokerFixtureTests(unittest.TestCase):
                     operator_approval,
                     self.backend,
                     clock=lambda: self.now,
+                    close_fd=close_fd,
                 ),
             )
         )
@@ -101,6 +106,7 @@ class BrokerFixtureTests(unittest.TestCase):
 
     def test_kernel_credentials_bind_the_actual_spawned_adapter_process(self):
         broker, adapter_channel = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        broker.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         request = self.request()
         child_code = (
             "import socket,sys; "
@@ -142,16 +148,23 @@ class BrokerFixtureTests(unittest.TestCase):
 
     def test_approval_callback_exception_denies_and_closes_pidfd_and_channel(self):
         pidfd = os.open(os.devnull, os.O_RDONLY)
+        real_close = os.close
+        closed_fds = []
+
+        def close_and_record(fd):
+            closed_fds.append(fd)
+            real_close(fd)
 
         def fail_approval(_request):
             raise RuntimeError("approval UI failed")
 
-        with mock.patch.object(broker_fixture.os, "pidfd_open", return_value=pidfd), \
-                mock.patch.object(broker_fixture.os, "close", wraps=os.close) as close_pidfd:
-            result, response = self.run_channel(self.request(), approve=fail_approval)
+        with mock.patch.object(broker_fixture.os, "pidfd_open", return_value=pidfd):
+            result, response = self.run_channel(
+                self.request(), approve=fail_approval, close_fd=close_and_record
+            )
         self.assertEqual(result, {"ok": False})
         self.assertEqual(json.loads(response), {"ok": False})
-        close_pidfd.assert_called_once_with(pidfd)
+        self.assertEqual(closed_fds, [pidfd])
         self.assertEqual(self.backend.values, [])
 
     def test_backend_exception_returns_denial_and_closes_channel(self):
@@ -188,6 +201,27 @@ class BrokerFixtureTests(unittest.TestCase):
             return True
 
         result, _response = self.run_channel(self.request(), approve=approve)
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
+    def test_changed_expiry_during_approval_does_not_extend_visible_consent(self):
+        self.context["expires_at"] = 20.0
+
+        def extend_expiry(_request):
+            self.now = 30.0
+            self.context["expires_at"] = 100.0
+            return True
+
+        result, _response = self.run_channel(self.request(), approve=extend_expiry)
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
+    def test_changed_scope_during_approval_invalidates_consent(self):
+        def expand_scope(_request):
+            self.context["scope"] = frozenset({"set_brightness", "query"})
+            return True
+
+        result, _response = self.run_channel(self.request(), approve=expand_scope)
         self.assertEqual(result, {"ok": False})
         self.assertEqual(self.backend.values, [])
 
