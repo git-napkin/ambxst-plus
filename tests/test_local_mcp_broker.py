@@ -7,3 +7,6 @@ LOCAL_MCP_TESTS = Path(__file__).resolve().parents[1] / "integrations" / "local-
 sys.path.insert(0, str(LOCAL_MCP_TESTS))
 
 from test_broker_fixture import BrokerFixtureTests as TestLocalMcpBroker  # noqa: E402,F401
+from test_session_boundary_fixture import (  # noqa: E402,F401
+    LocalSessionBoundaryTests as TestLocalMcpSessionBoundary,
+)
