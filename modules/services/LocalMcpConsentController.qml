@@ -39,7 +39,7 @@ QtObject {
     function _contextMatches(request) {
         if (typeof contextProvider !== "function")
             return false;
-        const current = contextProvider();
+        const current = contextProvider(request.target);
         return !!current
             && current.locked === false
             && current.sessionId === request.appSessionId
@@ -100,7 +100,7 @@ QtObject {
             return false;
         if (typeof contextProvider !== "function")
             return false;
-        const current = contextProvider();
+        const current = contextProvider(payload.target);
         if (!current || current.locked !== false || current.target !== payload.target
                 || current.targetRevision !== payload.targetRevision
                 || !Number.isInteger(current.targetRevision)

@@ -53,6 +53,76 @@ class Protocol(unittest.TestCase):
         desktop.capture.assert_called_once_with()
         self.assertEqual(responses[-1]["result"]["content"][0]["type"], "image")
 
+    def test_app_consent_mode_uses_one_named_output_and_fake_backend_only(self):
+        class Approval:
+            def __init__(self, approved):
+                self.approved = approved
+                self.targets = []
+
+            def approve_capture(self, target):
+                self.targets.append(target)
+                return self.approved
+
+        class FakeCapture:
+            def __init__(self):
+                self.targets = []
+
+            def capture(self, target):
+                self.targets.append(target)
+                return {"type": "image", "mimeType": "image/png", "data": "ZmFrZQ=="}
+
+        approval = Approval(True)
+        fake = FakeCapture()
+        responses = exchange(server.Server(
+            capture=True, app_consent_client=approval, app_capture_backend=fake
+        ), [
+            {"id": 2, "method": "tools/list"},
+            call("capture", output="DP-1"),
+            call("capture", output="../tmp"),
+            call("capture", output="DP-1", path="/tmp/x"),
+        ])
+        listed = responses[1]["result"]["tools"][-1]
+        self.assertEqual(listed["inputSchema"]["required"], ["output"])
+        self.assertFalse(listed["inputSchema"]["additionalProperties"])
+        self.assertEqual(responses[2]["result"]["content"][0]["data"], "ZmFrZQ==")
+        self.assertTrue(responses[3]["result"]["isError"])
+        self.assertTrue(responses[4]["result"]["isError"])
+        self.assertEqual(approval.targets, ["DP-1"])
+        self.assertEqual(fake.targets, ["DP-1"])
+
+    def test_app_consent_denial_never_calls_fake_capture(self):
+        approval = Mock()
+        approval.approve_capture.return_value = False
+        capture = Mock()
+        response = exchange(server.Server(capture=True,
+            app_consent_client=approval, app_capture_backend=capture), [call("capture", output="DP-1")])
+        self.assertTrue(response[-1]["result"]["isError"])
+        capture.capture.assert_not_called()
+
+    def test_app_consent_cli_does_not_construct_desktop_backend(self):
+        captured = {}
+
+        def unexpected_desktop(_output):
+            self.fail("app consent must not construct a direct desktop capture backend")
+
+        class FakeConsentClient:
+            pass
+
+        class FakeServer:
+            def __init__(self, desktop, capture, app_consent_client=None):
+                captured.update(desktop=desktop, capture=capture,
+                                app_consent_client=app_consent_client)
+
+            def serve(self, _source, _dest):
+                return None
+
+        server.main(["--app-consent"], desktop_factory=unexpected_desktop,
+                    server_factory=FakeServer, stdin=io.TextIOWrapper(io.BytesIO()),
+                    stdout=io.StringIO(), consent_client_factory=FakeConsentClient)
+        self.assertIsNone(captured["desktop"])
+        self.assertTrue(captured["capture"])
+        self.assertIsInstance(captured["app_consent_client"], FakeConsentClient)
+
     def test_enrollment_entry_point_serves_then_stops_on_closed_stdio(self):
         constructed = []
 

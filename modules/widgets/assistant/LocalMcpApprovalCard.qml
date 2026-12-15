@@ -101,7 +101,7 @@ StyledRect {
             Layout.fillWidth: true
             text: root.request
                 ? (root.request.action === "fake.capture_named_output"
-                    ? qsTr("Capture %1 (%2 × %3)?")
+                    ? qsTr("Allow one capture request for %1 (%2 × %3)? The app capture backend is disabled.")
                         .arg(root.request.target)
                         .arg(root.request.geometry.width)
                         .arg(root.request.geometry.height)

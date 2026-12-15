@@ -38,7 +38,7 @@ PanelWindow {
     readonly property int overlayMargin: 24
     readonly property int barHeight: bar.implicitHeight
     readonly property int maxBodyHeight: Math.round(height * 0.6) - 56
-    readonly property int stackGap: (localMcpCard.visible || idleList.visible || transcript.visible) ? 8 : 0
+    readonly property int stackGap: (localMcpCard.visible || mcpSessionCard.visible || idleList.visible || transcript.visible) ? 8 : 0
 
     visible: assistantOpen && !ComputerUse.sessionActive
     exclusionMode: ExclusionMode.Ignore
@@ -163,12 +163,20 @@ PanelWindow {
             y: assistantPopup.overlayFromBottom ? bar.y - height - assistantPopup.stackGap : bar.height + assistantPopup.stackGap
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width
-            height: (localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0)
+            height: (mcpSessionCard.visible ? mcpSessionCard.implicitHeight + 8 : 0)
+                + (localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0)
                 + (idleList.visible ? idleList.implicitHeight : (transcript.visible ? transcript.height : 0))
+
+            LocalMcpSessionCard {
+                id: mcpSessionCard
+                anchors.top: parent.top
+                width: parent.width
+            }
 
             LocalMcpApprovalCard {
                 id: localMcpCard
-                anchors.top: parent.top
+                anchors.top: mcpSessionCard.bottom
+                anchors.topMargin: 8
                 width: parent.width
                 consentController: LocalMcpConsent
             }
@@ -176,7 +184,8 @@ PanelWindow {
             AssistantIdleList {
                 id: idleList
                 anchors.top: parent.top
-                y: localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0
+                y: (mcpSessionCard.visible ? mcpSessionCard.implicitHeight + 8 : 0)
+                    + (localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0)
                 width: parent.width
                 visible: !localMcpCard.visible && Ai.currentChat.length === 0 && !Ai.isLoading && implicitHeight > 0
                 filterText: bar.inputText
@@ -186,7 +195,8 @@ PanelWindow {
             AssistantTranscript {
                 id: transcript
                 anchors.top: parent.top
-                y: localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0
+                y: (mcpSessionCard.visible ? mcpSessionCard.implicitHeight + 8 : 0)
+                    + (localMcpCard.visible ? localMcpCard.implicitHeight + 8 : 0)
                 width: parent.width
                 height: Math.min(contentHeight, assistantPopup.maxBodyHeight)
                 visible: Ai.currentChat.length > 0 || Ai.isLoading
