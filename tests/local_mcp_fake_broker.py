@@ -42,6 +42,17 @@ class FakeBackend:
         if self.cancel_check and self.cancel_check():
             raise InterruptedError("fixture backend cancelled")
 
+    def _overlay_mapped(self):
+        overlay_file = os.environ.get("FAKE_CAPTURE_OVERLAY_FILE")
+        return (os.environ.get("FAKE_CAPTURE_OVERLAY") == "1"
+                or (overlay_file and Path(overlay_file).exists()))
+
+    def verify_capture_surface(self):
+        self.check()
+        if self._overlay_mapped():
+            raise PermissionError("synthetic assistant overlay is still mapped for capture")
+        self.check()
+
     def verify_click_target(self, x, y):
         overlay_file = os.environ.get("FAKE_CLICK_OVERLAY_FILE")
         if os.environ.get("FAKE_CLICK_OVERLAY") == "1" or (overlay_file and Path(overlay_file).exists()):
@@ -50,6 +61,7 @@ class FakeBackend:
             raise ValueError("synthetic cursor missed approved point")
 
     def capture(self):
+        self.check()
         marker = os.environ.get("FAKE_CAPTURE_STARTED")
         if marker:
             with open(marker, "w", encoding="utf-8") as stream:
@@ -57,8 +69,9 @@ class FakeBackend:
             while not self.cancel_check():
                 time.sleep(0.01)
             raise InterruptedError("fixture capture cancelled")
+        pixel = b"\xdd\x22\x11\xff" if self._overlay_mapped() else b"\x22\x44\x66\xff"
         return {"type": "image", "mimeType": "image/png",
-                "data": base64.b64encode(fake_png()).decode("ascii")}
+                "data": base64.b64encode(fake_png(pixel=pixel)).decode("ascii")}
 
     def matches_capture(self, approved_png):
         marker = os.environ.get("FAKE_RECAPTURE_STARTED")

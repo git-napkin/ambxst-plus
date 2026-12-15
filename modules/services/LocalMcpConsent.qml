@@ -24,12 +24,14 @@ Singleton {
     property int captureAttemptGeneration: 0
     property var _completedCaptureReference: null
     property var _clickOverlayHandoff: null
+    property var _captureOverlayHandoff: null
     readonly property int completedCaptureReferenceTtlMs: 15000
     readonly property int clickGrantTtlMs: 3000
 
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
     signal clickOverlayHandoffRequested(string handle, string target)
+    signal captureOverlayHandoffRequested(string handle, string target)
 
     LocalMcpConsentController {
         id: controller
@@ -102,6 +104,16 @@ Singleton {
             if (root._clickOverlayHandoff)
                 root.clickOverlayHandoffComplete(root._clickOverlayHandoff.handle,
                     root._clickOverlayHandoff.target, false);
+        }
+    }
+
+    property Timer captureOverlayHandoffTimer: Timer {
+        interval: 2500
+        repeat: false
+        onTriggered: {
+            if (root._captureOverlayHandoff)
+                root.captureOverlayHandoffComplete(root._captureOverlayHandoff.handle,
+                    root._captureOverlayHandoff.target, false);
         }
     }
 
@@ -217,6 +229,10 @@ Singleton {
             clickOverlayHandoffTimer.stop();
             _clickOverlayHandoff = null;
         }
+        if (_captureOverlayHandoff && _captureOverlayHandoff.handle === handle) {
+            captureOverlayHandoffTimer.stop();
+            _captureOverlayHandoff = null;
+        }
         const next = Object.assign({}, brokerBindings);
         delete next[handle];
         brokerBindings = next;
@@ -250,6 +266,25 @@ Singleton {
             invalidateCompletedCaptureReference();
             removeBrokerBinding(handle);
         }
+        return permitted;
+    }
+
+    function captureOverlayHandoffComplete(handle, target, overlayHidden) {
+        const handoff = _captureOverlayHandoff;
+        const binding = brokerBindings[handle];
+        if (!handoff || handoff.handle !== handle || handoff.target !== target)
+            return false;
+        captureOverlayHandoffTimer.stop();
+        _captureOverlayHandoff = null;
+        const permitted = !!binding && binding.action === "capture.named_output"
+            && binding.phase === "awaiting_capture_overlay" && overlayHidden === true
+            && bindingMatchesCurrent(binding) && broker.running && brokerReady;
+        if (permitted)
+            binding.phase = "capturing";
+        broker.write(JSON.stringify(bindingMessage("before_capture_result",
+            binding || { handle: handle }, permitted)) + "\n");
+        if (!permitted)
+            removeBrokerBinding(handle);
         return permitted;
     }
 
@@ -464,10 +499,17 @@ Singleton {
             const expectedPhase = message.type === "before_capture" ? "approved" : "capturing";
             const approved = !!binding && binding.phase === expectedPhase
                 && bindingMatchesCurrent(binding);
-            if (approved)
-                binding.phase = message.type === "before_capture" ? "capturing" : "complete";
-            broker.write(JSON.stringify(bindingMessage(message.type + "_result",
-                binding || { handle: message.handle }, approved)) + "\n");
+            if (message.type === "before_capture" && approved) {
+                binding.phase = "awaiting_capture_overlay";
+                _captureOverlayHandoff = { handle: binding.handle, target: binding.target };
+                captureOverlayHandoffTimer.restart();
+                captureOverlayHandoffRequested(binding.handle, binding.target);
+            } else {
+                if (approved)
+                    binding.phase = "complete";
+                broker.write(JSON.stringify(bindingMessage(message.type + "_result",
+                    binding || { handle: message.handle }, approved)) + "\n");
+            }
             if (!approved)
                 removeBrokerBinding(message.handle);
         } else if (message.type === "before_brightness") {
@@ -623,6 +665,8 @@ Singleton {
         cancelActiveRequests();
         clickOverlayHandoffTimer.stop();
         _clickOverlayHandoff = null;
+        captureOverlayHandoffTimer.stop();
+        _captureOverlayHandoff = null;
         Object.keys(brokerBindings).forEach(handle => {
             const binding = brokerBindings[handle];
             if (binding && binding.action === "click.named_output")

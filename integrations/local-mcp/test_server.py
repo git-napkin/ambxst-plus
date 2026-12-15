@@ -36,6 +36,21 @@ def call(name, **args):
 
 
 class Protocol(unittest.TestCase):
+    def test_assistant_layer_check_is_scoped_to_named_output_and_fails_closed(self):
+        desktop = server.Desktop.__new__(server.Desktop)
+        desktop.output = "DP-1"
+        desktop.cancel_check = None
+        layers = {"DP-1": {"levels": []},
+                  "DP-2": {"levels": [[{"namespace": "ambxst+:assistant"}]]}}
+        with patch.object(server, "run", return_value=json.dumps(layers)):
+            self.assertFalse(desktop._assistant_overlay_mapped())
+        layers["DP-1"]["levels"] = [[{"namespace": "ambxst+:assistant"}]]
+        with patch.object(server, "run", return_value=json.dumps(layers)):
+            self.assertTrue(desktop._assistant_overlay_mapped())
+        with patch.object(server, "run", return_value=json.dumps({"DP-2": {"levels": []}})):
+            with self.assertRaises(ValueError):
+                desktop._assistant_overlay_mapped()
+
     def _track_helper_run(self, *argv, cancel_check=None):
         original_popen = subprocess.Popen
         self.launched_helpers = []

@@ -44,9 +44,19 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     property bool restoringAfterComputerUse: false
     property string localMcpHandoffHandle: ""
+    property string localMcpCaptureHandoffHandle: ""
 
     Connections {
         target: LocalMcpConsent
+        function onCaptureOverlayHandoffRequested(handle, target) {
+            if (assistantPopup.screen.name !== target)
+                return;
+            assistantPopup.localMcpCaptureHandoffHandle = handle;
+            if (assistantPopup.assistantOpen)
+                Visibilities.setActiveModule("");
+            else
+                Qt.callLater(assistantPopup.reportLocalMcpCaptureOverlayState);
+        }
         function onClickOverlayHandoffRequested(handle, target) {
             if (assistantPopup.screen.name !== target)
                 return;
@@ -67,9 +77,20 @@ PanelWindow {
         LocalMcpConsent.clickOverlayHandoffComplete(handle, screen.name, hidden);
     }
 
+    function reportLocalMcpCaptureOverlayState() {
+        if (!localMcpCaptureHandoffHandle)
+            return;
+        const handle = localMcpCaptureHandoffHandle;
+        const hidden = !assistantOpen && !visible;
+        localMcpCaptureHandoffHandle = "";
+        LocalMcpConsent.captureOverlayHandoffComplete(handle, screen.name, hidden);
+    }
+
     onVisibleChanged: {
         if (!visible && localMcpHandoffHandle)
             Qt.callLater(reportLocalMcpOverlayState);
+        if (!visible && localMcpCaptureHandoffHandle)
+            Qt.callLater(reportLocalMcpCaptureOverlayState);
     }
 
     mask: Region {

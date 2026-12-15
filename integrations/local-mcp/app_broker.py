@@ -335,7 +335,7 @@ def _backend_factory(target, cancel_check):
     # the UI approval and immediate pre-capture confirmation.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from server import Desktop
-    return Desktop(target, cancel_check=cancel_check)
+    return Desktop(target, cancel_check=cancel_check, require_assistant_hidden=True)
 
 
 def _validated_png(image, width, height):
@@ -614,7 +614,15 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
         if time.monotonic() >= action_deadline or cancellation.check():
             _send_frame(connection, {"version": 1, "approved": False})
             return
+        verify_capture_surface = getattr(backend, "verify_capture_surface", None)
+        if not callable(verify_capture_surface):
+            raise PermissionError("capture overlay verification is unavailable")
+        backend.check()
+        if cancellation.check():
+            raise InterruptedError("capture request was revoked")
+        verify_capture_surface()
         image = backend.capture()
+        verify_capture_surface()
         data = _validated_png(image, binding["width"], binding["height"])
         if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
                 "after_capture", request, session, binding, action_deadline):

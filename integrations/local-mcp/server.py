@@ -203,10 +203,11 @@ def run(*argv, cancel_check=None):
 
 
 class Desktop:
-    def __init__(self, output, cancel_check=None):
+    def __init__(self, output, cancel_check=None, require_assistant_hidden=False):
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", output))
         self.output = output
         self.cancel_check = cancel_check
+        self.require_assistant_hidden = require_assistant_hidden
         display = os.environ["WAYLAND_DISPLAY"]
         require(re.fullmatch(r"wayland-[0-9]+", display))
         self.socket = Path(os.environ["XDG_RUNTIME_DIR"]) / display
@@ -246,9 +247,10 @@ class Desktop:
     def check(self):
         require(self.snapshot() == self.geometry)
 
-    def verify_click_target(self, x, y):
-        self.check()
+    def _assistant_overlay_mapped(self):
         layers = json.loads(run("hyprctl", "-j", "layers", cancel_check=self.cancel_check))
+        require(isinstance(layers, dict) and self.output in layers,
+                "cannot identify assistant layers on the named output")
 
         def contains_assistant_overlay(value):
             if isinstance(value, dict):
@@ -259,7 +261,17 @@ class Desktop:
                 return any(contains_assistant_overlay(item) for item in value)
             return False
 
-        require(not contains_assistant_overlay(layers),
+        return contains_assistant_overlay(layers[self.output])
+
+    def verify_capture_surface(self):
+        self.check()
+        require(not self._assistant_overlay_mapped(),
+                "assistant approval overlay is still mapped on the named output")
+        self.check()
+
+    def verify_click_target(self, x, y):
+        self.check()
+        require(not self._assistant_overlay_mapped(),
                 "assistant approval overlay is still mapped")
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ai"))
         from computer_use import input as cu_input
@@ -268,11 +280,15 @@ class Desktop:
 
     def capture(self):
         self.check()
+        if self.require_assistant_hidden:
+            self.verify_capture_surface()
         # Do not request cursor rendering; the click flow compares the same
         # compositor pixels after moving the pointer.
         data = run("grim", "-s", "1", "-o", self.output, "-",
                    cancel_check=self.cancel_check)
         self.check()
+        if self.require_assistant_hidden:
+            self.verify_capture_surface()
         require(data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR")
         width, height = struct.unpack(">II", data[16:24])
         require(0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216)

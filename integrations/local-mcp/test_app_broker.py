@@ -3,6 +3,7 @@ import json
 import base64
 import os
 from pathlib import Path
+import runpy
 import select
 import socket
 import subprocess
@@ -50,6 +51,24 @@ class AppBrokerTests(unittest.TestCase):
             _capture_pixel_to_logical(3, 5, geometry[:-1] + (1,))
         with self.assertRaises(ValueError):
             _capture_pixel_to_logical(1920, 0, geometry)
+
+    def test_fake_compositor_capture_changes_bytes_when_assistant_layer_is_mapped(self):
+        fixture = runpy.run_path(str(FAKE_BROKER), run_name="local_mcp_capture_fixture")
+        overlay = Path(self.temp.name) / "assistant-overlay"
+        previous = os.environ.get("FAKE_CAPTURE_OVERLAY_FILE")
+        os.environ["FAKE_CAPTURE_OVERLAY_FILE"] = str(overlay)
+        try:
+            overlay.touch()
+            backend = fixture["FakeBackend"]("DP-test")
+            mapped = base64.b64decode(backend.capture()["data"], validate=True)
+            overlay.unlink()
+            unmapped = base64.b64decode(backend.capture()["data"], validate=True)
+            self.assertNotEqual(mapped, unmapped)
+        finally:
+            if previous is None:
+                os.environ.pop("FAKE_CAPTURE_OVERLAY_FILE", None)
+            else:
+                os.environ["FAKE_CAPTURE_OVERLAY_FILE"] = previous
 
     def tearDown(self):
         if getattr(self, "owner", None) and self.owner.poll() is None:
@@ -578,6 +597,121 @@ class AppBrokerTests(unittest.TestCase):
             client.stdin.flush()
             self.assertTrue(read_line(client)["result"]["isError"])
             self.assertFalse(read_line(self.owner)["success"])
+        finally:
+            if client.poll() is None:
+                client.terminate()
+                client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_capture_hides_approval_overlay_then_clicks_static_target(self):
+        overlay = Path(self.temp.name) / "assistant-overlay"
+        dispatched = Path(self.temp.name) / "click.json"
+        self.owner.stdin.write('{"type":"shutdown"}\n')
+        self.owner.stdin.flush()
+        self.owner.wait(timeout=2)
+        self._close_process(self.owner)
+        self.owner = self._start_broker(FAKE_BROKER, extra_env={
+            "FAKE_CAPTURE_OVERLAY_FILE": str(overlay),
+            "FAKE_CLICK_DISPATCH": str(dispatched)})
+        self.assertEqual(read_line(self.owner), {"type":"ready"})
+        client = self._start_real_mcp_server()
+        try:
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2025-11-25", "capabilities":{},
+                          "clientInfo":{"name":"fixture","version":"1"}}}) + "\n")
+            client.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            self.assertEqual(read_line(client)["result"]["protocolVersion"], "2025-11-25")
+            overlay.touch()
+            capture = self._read_request_event()
+            self._respond(capture, True)
+            before_capture = read_line(self.owner)
+            self.assertEqual(before_capture, {"type":"before_capture", "handle":capture["handle"]})
+            self.assertTrue(overlay.exists(), "fixture must start with the assistant layer mapped")
+            overlay.unlink()  # Fake the approved popup hide and its QML acknowledgement.
+            self._owner_write(self._owner_binding("before_capture_result", capture))
+            after_capture = read_line(self.owner)
+            self.assertEqual(after_capture, {"type":"after_capture", "handle":capture["handle"]})
+            self._owner_write(self._owner_binding("after_capture_result", capture))
+            captured = read_line(client)
+            self.assertEqual(captured["id"], 2)
+            self.assertEqual(captured["result"]["content"][1]["type"], "image")
+            self.assertTrue(read_line(self.owner)["success"])
+
+            capture_id = capture["captureId"]
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":3, "method":"tools/call",
+                "params":{"name":"click", "arguments":{"capture_id":capture_id,
+                                                               "x":1,"y":1}}}) + "\n")
+            client.stdin.flush()
+            click = read_line(self.owner)
+            self._owner_write(self._click_binding("decision", click))
+            self.assertEqual(read_line(self.owner)["type"], "before_click")
+            self._owner_write(self._click_binding("before_click_result", click))
+            self.assertEqual(read_line(self.owner)["type"], "before_click_commit")
+            self._owner_write(self._click_binding("before_click_commit_result", click))
+            self.assertEqual(read_line(self.owner)["type"], "before_click_final")
+            self._owner_write(self._click_binding("before_click_final_result", click))
+            self.assertEqual(read_line(client)["id"], 3)
+            self.assertTrue(read_line(self.owner)["success"])
+            self.assertEqual(json.loads(dispatched.read_text()),
+                {"target":"DP-test", "x":1, "y":1, "button":"left", "count":1})
+        finally:
+            if client.poll() is None:
+                client.terminate()
+                client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_capture_fails_closed_when_overlay_hide_is_not_acknowledged(self):
+        overlay = Path(self.temp.name) / "assistant-overlay"
+        self.owner.stdin.write('{"type":"shutdown"}\n')
+        self.owner.stdin.flush()
+        self.owner.wait(timeout=2)
+        self._close_process(self.owner)
+        self.owner = self._start_broker(FAKE_BROKER, extra_env={
+            "FAKE_CAPTURE_OVERLAY_FILE": str(overlay)})
+        self.assertEqual(read_line(self.owner), {"type":"ready"})
+        client = self._start_real_mcp_server()
+        try:
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2025-11-25", "capabilities":{},
+                          "clientInfo":{"name":"fixture","version":"1"}}}) + "\n")
+            client.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            read_line(client)
+            overlay.touch()
+            capture = self._read_request_event()
+            self._respond(capture, True)
+            self.assertEqual(read_line(self.owner)["type"], "before_capture")
+            self._owner_write(self._owner_binding("before_capture_result", capture))
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertFalse(read_line(self.owner)["success"])
+        finally:
+            if client.poll() is None:
+                client.terminate()
+                client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_cancel_during_capture_overlay_handoff_prevents_backend_capture(self):
+        marker = Path(self.temp.name) / "capture-started"
+        self.owner.stdin.write('{"type":"shutdown"}\n')
+        self.owner.stdin.flush()
+        self.owner.wait(timeout=2)
+        self._close_process(self.owner)
+        self.owner = self._start_broker(FAKE_BROKER, extra_env={"FAKE_CAPTURE_STARTED": str(marker)})
+        self.assertEqual(read_line(self.owner), {"type":"ready"})
+        client = self._start_capture_call()
+        try:
+            event = self._read_request_event()
+            self._respond(event, True)
+            self.assertEqual(read_line(self.owner), {"type":"before_capture", "handle":event["handle"]})
+            self._owner_write({"type":"cancel", "handle":event["handle"]})
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertFalse(read_line(self.owner)["success"])
+            self.assertFalse(marker.exists(), "cancelled hide handoff must not start capture")
         finally:
             if client.poll() is None:
                 client.terminate()
