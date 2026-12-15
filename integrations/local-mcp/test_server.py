@@ -37,15 +37,11 @@ class Protocol(unittest.TestCase):
 
     def test_mutation_scope(self):
         desktop = Mock()
-        desktop.brightness.return_value = server.message("ok")
-        responses = exchange(server.Server(desktop, mutate=True), [
-            call("brightness", percent=True), call("brightness", percent=101),
-            call("brightness", percent=40, output="other"), call("capture"),
-            {k: v for k, v in call("brightness", percent=65).items() if k != "id"},
-            call("brightness", percent=50)])
-        self.assertTrue(all("error" in r or r["result"].get("isError") for r in responses[1:-1]))
-        desktop.brightness.assert_called_once_with(50)
-        desktop.capture.assert_not_called()
+        responses = exchange(server.Server(desktop), [
+            {"id": 2, "method": "tools/list"}, call("brightness", percent=50)])
+        self.assertEqual(["version"], [t["name"] for t in responses[1]["result"]["tools"]])
+        self.assertIn("error", responses[-1])
+        desktop.assert_not_called()
 
     def test_capture_scope(self):
         desktop = Mock()
@@ -71,7 +67,7 @@ class Protocol(unittest.TestCase):
                             HYPRLAND_INSTANCE_SIGNATURE="test"), \
                     patch.object(server, "run") as run:
                 run.return_value = json.dumps([output]).encode()
-                desktop = server.Desktop("DP-1", None)
+                desktop = server.Desktop("DP-1")
                 for options in ([output, output], [{**output, "scale": 2}], []):
                     run.return_value = json.dumps(options).encode()
                     with self.assertRaises(ValueError):
