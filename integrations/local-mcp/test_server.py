@@ -52,6 +52,46 @@ class Protocol(unittest.TestCase):
         desktop.capture.assert_called_once_with()
         self.assertEqual(responses[-1]["result"]["content"][0]["type"], "image")
 
+    def test_enrollment_entry_point_uses_single_output_argument_without_capture(self):
+        constructed = []
+        instances = []
+
+        class FakeDesktop:
+            def __init__(self, output):
+                constructed.append(output)
+                self.capture_calls = 0
+
+            def capture(self):
+                self.capture_calls += 1
+
+        class FakeServer:
+            def __init__(self, desktop, capture):
+                self.desktop = desktop
+                self.capture_enabled = capture
+                instances.append(self)
+
+            def serve(self, source, destination):
+                self.streams = (source, destination)
+
+        fake_stdin = io.TextIOWrapper(io.BytesIO())
+        fake_stdout = io.StringIO()
+        server.main(["--output", "DP-1", "--allow-capture"],
+                    desktop_factory=FakeDesktop, server_factory=FakeServer,
+                    stdin=fake_stdin, stdout=fake_stdout)
+        self.assertEqual(constructed, ["DP-1"])
+        self.assertEqual(len(instances), 1)
+        self.assertTrue(instances[0].capture_enabled)
+        self.assertEqual(instances[0].desktop.capture_calls, 0)
+        self.assertEqual(instances[0].streams, (fake_stdin.buffer, fake_stdout))
+
+    def test_malformed_capture_enrollment_fails_before_backend_creation(self):
+        def unexpected_backend(_output):
+            self.fail("invalid enrollment must fail before constructing a desktop backend")
+
+        for args in (["--output", "DP-1"], ["--allow-capture"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                server.main(args, desktop_factory=unexpected_backend)
+
     def test_changed_or_ambiguous_output(self):
         output = {"name": "DP-1", "id": 3, "width": 1920, "height": 1080,
                   "x": -720, "y": 0, "scale": 1.5, "transform": 1}
