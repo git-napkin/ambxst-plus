@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.modules.globals
 import qs.modules.services
 import "MonitorGeometry.js" as MonitorGeometry
+import "LocalMcpCaptureReference.js" as CaptureReference
 
 Singleton {
     id: root
@@ -20,6 +21,9 @@ Singleton {
     property var outputRevisionEntries: []
     property string brokerScript: Qt.resolvedUrl("../../integrations/local-mcp/app_broker.py").toString().replace("file://", "")
     property var brokerBindings: ({})
+    property int captureAttemptGeneration: 0
+    property var _completedCaptureReference: null
+    readonly property int completedCaptureReferenceTtlMs: 15000
 
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
@@ -81,6 +85,13 @@ Singleton {
         }
     }
 
+    property Timer completedCaptureReferenceTimer: Timer {
+        interval: 250
+        repeat: true
+        running: !!root._completedCaptureReference
+        onTriggered: root.validateCompletedCaptureReference()
+    }
+
     Connections {
         target: GlobalStates
         function onLockscreenVisibleChanged() {
@@ -89,6 +100,12 @@ Singleton {
     }
 
     function receiveBrokerRequest(payload) {
+        const isCaptureRequest = !!payload && payload.type === "request"
+            && payload.action === "capture_named_output";
+        if (isCaptureRequest) {
+            captureAttemptGeneration++;
+            invalidateCompletedCaptureReference();
+        }
         if (!sessionActive || !brokerReady || !payload || payload.type !== "request"
                 || !["capture_named_output", "set_monitor_brightness"].includes(payload.action))
             return false;
@@ -102,7 +119,7 @@ Singleton {
         const context = currentContext(payload.target, isBrightness ? "brightness.set_named_monitor" : "capture.named_output");
         if (!context)
             return false;
-        return controller.receiveBrokerRequest({
+        const accepted = controller.receiveBrokerRequest({
             handle: payload.handle,
             connectionId: payload.connectionId,
             peerUid: payload.peerUid,
@@ -114,11 +131,21 @@ Singleton {
             ...(isBrightness ? { value: payload.value, monitorIdentity: context.brightnessIdentity }
                 : { geometry: { width: context.outputGeometry.captureWidth,
                     height: context.outputGeometry.captureHeight } })
-        }) && rememberBrokerBinding(controller.pendingRequest);
+        });
+        if (!accepted)
+            return false;
+        if (isCaptureRequest)
+            controller.pendingRequest.captureAttemptGeneration = captureAttemptGeneration;
+        return rememberBrokerBinding(controller.pendingRequest);
     }
 
     function rememberBrokerBinding(request) {
         if (!request)
+            return false;
+        const current = currentContext(request.target, request.action);
+        if (!current || current.sessionId !== request.appSessionId
+                || current.generation !== request.generation
+                || current.targetRevision !== request.targetRevision)
             return false;
         brokerBindings = Object.assign({}, brokerBindings, {
             [request.handle]: {
@@ -127,9 +154,11 @@ Singleton {
                 generation: request.generation,
                 target: request.target,
                 targetRevision: request.targetRevision,
+                outputIdentity: current.outputIdentity,
                 action: request.action,
                 width: request.geometry ? request.geometry.width : 0,
                 height: request.geometry ? request.geometry.height : 0,
+                captureAttemptGeneration: request.captureAttemptGeneration || 0,
                 monitorIdentity: request.monitorIdentity || "",
                 value: request.value || 0,
                 expiresAt: request.expiresAt,
@@ -157,10 +186,46 @@ Singleton {
             && current.generation === binding.generation
             && current.target === binding.target
             && current.targetRevision === binding.targetRevision
+            && current.outputIdentity === binding.outputIdentity
             && (binding.action === "brightness.set_named_monitor"
                 ? current.brightnessIdentity === binding.monitorIdentity
                 : current.outputGeometry.captureWidth === binding.width
                     && current.outputGeometry.captureHeight === binding.height);
+    }
+
+    function invalidateCompletedCaptureReference() {
+        _completedCaptureReference = null;
+        completedCaptureReferenceTimer.stop();
+    }
+
+    function validateCompletedCaptureReference() {
+        const reference = _completedCaptureReference;
+        if (!reference)
+            return false;
+        const current = currentContext(reference.target, "capture.named_output");
+        if (!CaptureReference.matches(reference, current, Date.now())) {
+            invalidateCompletedCaptureReference();
+            return false;
+        }
+        return true;
+    }
+
+    function recordCompletedCapture(binding, success) {
+        if (!binding || binding.action !== "capture.named_output"
+                || binding.captureAttemptGeneration !== captureAttemptGeneration
+                || !sessionActive || !brokerReady || GlobalStates.lockscreenVisible)
+            return false;
+        const current = currentContext(binding.target, binding.action);
+        const reference = CaptureReference.commit(binding, success, captureAttemptGeneration,
+            current, Date.now(), completedCaptureReferenceTtlMs,
+            Qt.createUuid().replace(/[{}-]/g, "").toLowerCase());
+        if (!reference) {
+            invalidateCompletedCaptureReference();
+            return false;
+        }
+        _completedCaptureReference = reference;
+        completedCaptureReferenceTimer.restart();
+        return true;
     }
 
     function bindingMessage(type, binding, approved) {
@@ -185,12 +250,22 @@ Singleton {
         const appSessionId = sessionId;
         const generationSnapshot = generation;
         const screens = Quickshell.screens;
+        if (screens.filter(screen => screen && screen.name === target).length !== 1)
+            return null;
         for (let i = 0; i < screens.length; i++) {
             const screen = screens[i];
             if (!screen || screen.name !== target)
                 continue;
             const monitor = AxctlService.monitorFor(screen);
             const descriptor = MonitorGeometry.monitorDescriptor(monitor, screen);
+            const outputIdentity = JSON.stringify([
+                screen.name,
+                String(monitor?.id ?? ""),
+                String(monitor?.serial ?? ""),
+                String(monitor?.make ?? ""),
+                String(monitor?.model ?? screen.model ?? ""),
+                String(monitor?.description ?? "")
+            ]);
             const width = Number(descriptor.captureWidth || descriptor.width || screen.width);
             const height = Number(descriptor.captureHeight || descriptor.height || screen.height);
             if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
@@ -202,7 +277,7 @@ Singleton {
             const brightnessIdentity = brightness ? brightness.identity : "";
             const geometryKey = JSON.stringify([screen.name, width, height, descriptor.x,
                 descriptor.y, descriptor.scale, descriptor.transform, descriptor.logicalWidth,
-                descriptor.logicalHeight, brightnessIdentity]);
+                descriptor.logicalHeight, outputIdentity, brightnessIdentity]);
             let revision = 0;
             for (let j = 0; j < outputRevisionEntries.length; j++) {
                 if (outputRevisionEntries[j].target === screen.name) {
@@ -218,6 +293,7 @@ Singleton {
             }
             return { locked: false, sessionId: appSessionId, generation: generationSnapshot,
                 target: screen.name, targetRevision: revision,
+                outputIdentity: outputIdentity,
                 brightnessIdentity: brightnessIdentity,
                 outputGeometry: { captureWidth: width, captureHeight: height } };
         }
@@ -228,6 +304,7 @@ Singleton {
         if (sessionActive || broker.running || shutdownTimer.running || GlobalStates.lockscreenVisible)
             return false;
         generation++;
+        captureAttemptGeneration++;
         sessionId = Qt.createUuid().replace(/[{}-]/g, "");
         nextTargetRevision = 1;
         outputRevisionEntries = [];
@@ -239,6 +316,8 @@ Singleton {
     }
 
     function stopSession() {
+        invalidateCompletedCaptureReference();
+        captureAttemptGeneration++;
         if (!sessionActive && !broker.running)
             return false;
         cancelActiveRequests();
@@ -316,6 +395,14 @@ Singleton {
             controller.connectionClosed(message.handle);
             removeBrokerBinding(message.handle);
         } else if (message.type === "complete") {
+            const binding = brokerBindings[message.handle];
+            if (binding && binding.action === "capture.named_output") {
+                // The broker sends success only after every image chunk was acknowledged.
+                if (message.success === true && binding.phase === "complete")
+                    recordCompletedCapture(binding, true);
+                else if (binding.captureAttemptGeneration === captureAttemptGeneration)
+                    invalidateCompletedCaptureReference();
+            }
             removeBrokerBinding(message.handle);
         }
     }
@@ -337,12 +424,17 @@ Singleton {
     }
 
     function invalidate() {
+        invalidateCompletedCaptureReference();
+        captureAttemptGeneration++;
+        cancelActiveRequests();
         return controller.invalidate();
     }
 
     function appLockChanged(locked) {
-        if (locked)
+        if (locked) {
+            invalidateCompletedCaptureReference();
             cancelActiveRequests();
+        }
         return controller.appLockChanged(locked);
     }
 

@@ -3,6 +3,7 @@ import QtQuick.Window
 import QtTest
 import "../../modules/services" as Services
 import "../../modules/widgets/assistant" as Assistant
+import "../../modules/services/LocalMcpCaptureReference.js" as CaptureReference
 
 TestCase {
     id: root
@@ -157,6 +158,76 @@ TestCase {
             action: "brightness.set_named_monitor", value: 73,
             monitorIdentity: "DP-test|model|4|100", target: "DP-test",
             targetRevision: 4, expiresAt: expiresAt || fakeNow + 10000 };
+    }
+
+    function test_captureReferenceRequiresCompletedLatestLiveCaptureAndStoresMetadataOnly() {
+        const outputIdentity = '["DP-test","1","serial","make","model"]';
+        const binding = {
+            action: "capture.named_output", phase: "complete", captureAttemptGeneration: 7,
+            sessionId: appContext.sessionId, generation: appContext.generation,
+            target: appContext.target, targetRevision: appContext.targetRevision,
+            outputIdentity: outputIdentity, width: 1920, height: 1080,
+            expiresAt: fakeNow + 10000, imageBase64: "must-not-be-retained"
+        };
+        const current = {
+            locked: false, sessionId: appContext.sessionId, generation: appContext.generation,
+            target: appContext.target, targetRevision: appContext.targetRevision,
+            outputIdentity: outputIdentity,
+            outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
+        };
+        const reference = CaptureReference.commit(binding, true, 7, current, fakeNow,
+            15000, "a".repeat(32));
+        verify(reference !== null);
+        compare(reference.reference, "a".repeat(32));
+        compare(reference.sessionId, appContext.sessionId);
+        compare(reference.target, "DP-test");
+        compare(reference.targetRevision, 4);
+        compare(reference.outputIdentity, outputIdentity);
+        compare(reference.width, 1920);
+        compare(reference.height, 1080);
+        verify(!Object.prototype.hasOwnProperty.call(reference, "imageBase64"));
+        verify(CaptureReference.matches(reference, current, fakeNow + 14999));
+        verify(!CaptureReference.matches(reference, current, fakeNow + 15000));
+    }
+
+    function test_captureReferenceRejectsFailedReplacementAndStaleOutput() {
+        const outputIdentity = "display identity A";
+        const binding = {
+            action: "capture.named_output", phase: "complete", captureAttemptGeneration: 3,
+            sessionId: "app-session-test", generation: 2, target: "DP-test",
+            targetRevision: 4, outputIdentity: outputIdentity, width: 1920, height: 1080,
+            expiresAt: fakeNow + 10000
+        };
+        const current = {
+            locked: false, sessionId: "app-session-test", generation: 2,
+            target: "DP-test", targetRevision: 4, outputIdentity: outputIdentity,
+            outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
+        };
+        verify(CaptureReference.commit(binding, false, 3, current, fakeNow,
+            15000, "b".repeat(32)) === null);
+        verify(CaptureReference.commit(binding, true, 4, current, fakeNow,
+            15000, "b".repeat(32)) === null);
+        binding.phase = "capturing";
+        verify(CaptureReference.commit(binding, true, 3, current, fakeNow,
+            15000, "b".repeat(32)) === null);
+        binding.phase = "complete";
+        const reference = CaptureReference.commit(binding, true, 3, current, fakeNow,
+            15000, "b".repeat(32));
+        verify(reference !== null);
+        const changedIdentity = Object.assign({}, current, { outputIdentity: "display identity B" });
+        verify(!CaptureReference.matches(reference, changedIdentity, fakeNow));
+        const changedGeometry = Object.assign({}, current, {
+            outputGeometry: ({ captureWidth: 1600, captureHeight: 900 })
+        });
+        verify(!CaptureReference.matches(reference, changedGeometry, fakeNow));
+        const changedRevision = Object.assign({}, current, { targetRevision: 5 });
+        verify(!CaptureReference.matches(reference, changedRevision, fakeNow));
+        const stopped = Object.assign({}, current, { sessionId: "", generation: 3 });
+        verify(!CaptureReference.matches(reference, stopped, fakeNow));
+        const locked = Object.assign({}, current, { locked: true });
+        verify(!CaptureReference.matches(reference, locked, fakeNow));
+        verify(CaptureReference.commit(binding, true, 3, current, fakeNow,
+            15000, "not-opaque") === null);
     }
 
     function test_brightness_requires_exact_target_identity_and_approval() {
