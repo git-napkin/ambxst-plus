@@ -145,6 +145,15 @@ class CliTests(unittest.TestCase):
             calls.append((url, headers, body))
             return response
 
+        catalog_calls = []
+
+        def fake_catalog(access_token, client_id, subject):
+            catalog_calls.append((access_token, client_id, subject))
+            return [{
+                "model": "model-a", "provider": "chatgpt_plan", "visibility": "list",
+                "client_id": client_id, "subject": subject, "requires_key": False,
+            }]
+
         argv = ["image-diagnostic", "--client-id", "client-a", "--subject", "subject-a", "--model", "model-a"]
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(chatgpt_plan_cli.Sessions, "access", return_value="synthetic-oauth-token"), \
@@ -152,10 +161,11 @@ class CliTests(unittest.TestCase):
             code = chatgpt_plan_cli.run(
                 argv, store_factory=lambda: store, authority_factory=object, output=output,
                 config_dir=directory, image_diagnostic_pilot=True,
-                image_diagnostic_transport=fake_transport,
+                image_diagnostic_transport=fake_transport, image_diagnostic_catalog=fake_catalog,
             )
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(catalog_calls, [("synthetic-oauth-token", "client-a", "subject-a")])
         url, headers, body = calls[0]
         self.assertEqual(url, RESPONSES_URL)
         self.assertEqual(headers["Authorization"], "Bearer synthetic-oauth-token")
@@ -173,3 +183,88 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result["route"], RESPONSES_URL)
         self.assertGreater(result["expires_at"], 0)
         self.assertTrue(response.closed)
+
+    def test_image_diagnostic_rejects_wrong_account_catalog_entry_before_inference(self):
+        output = io.StringIO()
+        diagnostic_calls = []
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(chatgpt_plan_cli.Sessions, "access", return_value="synthetic-token"):
+            code = chatgpt_plan_cli.run(
+                ["image-diagnostic", "--client-id", "client-a", "--subject", "subject-a", "--model", "model-b"],
+                store_factory=lambda: FakeStore({("client-a", "subject-a"): {"expires_at": 9999999999}}),
+                authority_factory=object, output=output, config_dir=directory,
+                image_diagnostic_pilot=True,
+                image_diagnostic_catalog=lambda *_args: [{
+                    "model": "model-b", "provider": "chatgpt_plan", "visibility": "list",
+                    "client_id": "client-b", "subject": "subject-b", "requires_key": False,
+                }],
+                image_diagnostic_transport=lambda *args: diagnostic_calls.append(args),
+            )
+        self.assertEqual(code, 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["state"], "image_diagnostic_unavailable")
+        self.assertEqual(diagnostic_calls, [])
+
+    def test_image_diagnostic_rejects_arbitrary_or_missing_slug_without_inference(self):
+        identity = ("client-a", "subject-a")
+        store = FakeStore({identity: {"expires_at": 9999999999}})
+        catalog_calls = []
+        diagnostic_calls = []
+
+        def catalog(token, client_id, subject):
+            catalog_calls.append((token, client_id, subject))
+            return [{
+                "model": "listed-model", "provider": "chatgpt_plan", "visibility": "list",
+                "client_id": client_id, "subject": subject, "requires_key": False,
+            }]
+
+        for slug in ("arbitrary-model", ""):
+            output = io.StringIO()
+            with tempfile.TemporaryDirectory() as directory, \
+                 patch.object(chatgpt_plan_cli.Sessions, "access", return_value="synthetic-token"):
+                code = chatgpt_plan_cli.run(
+                    ["image-diagnostic", "--client-id", identity[0], "--subject", identity[1], "--model", slug],
+                    store_factory=lambda: store, authority_factory=object, output=output,
+                    config_dir=directory, image_diagnostic_pilot=True,
+                    image_diagnostic_catalog=catalog,
+                    image_diagnostic_transport=lambda *args: diagnostic_calls.append(args),
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output.getvalue())["state"], "image_diagnostic_unavailable")
+        self.assertEqual(len(catalog_calls), 2)
+        self.assertEqual(diagnostic_calls, [])
+
+    def test_image_diagnostic_missing_model_argument_stops_before_catalog_or_transport(self):
+        output = io.StringIO()
+        catalog_calls = []
+        diagnostic_calls = []
+        with self.assertRaises(SystemExit), \
+             patch.object(chatgpt_plan_cli.Sessions, "access", side_effect=AssertionError("must not resolve token")):
+            chatgpt_plan_cli.run(
+                ["image-diagnostic", "--client-id", "client-a", "--subject", "subject-a"],
+                store_factory=lambda: self.fail("argparse rejects before store access"),
+                authority_factory=object, output=output, image_diagnostic_pilot=True,
+                image_diagnostic_catalog=lambda *_args: catalog_calls.append(_args),
+                image_diagnostic_transport=lambda *args: diagnostic_calls.append(args),
+            )
+        self.assertEqual(catalog_calls, [])
+        self.assertEqual(diagnostic_calls, [])
+
+    def test_image_diagnostic_wrong_selected_account_rejects_before_catalog_or_inference(self):
+        output = io.StringIO()
+        catalog_calls = []
+        diagnostic_calls = []
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(chatgpt_plan_cli.Sessions, "access", side_effect=AssertionError("wrong account must not resolve")):
+            code = chatgpt_plan_cli.run(
+                ["image-diagnostic", "--client-id", "client-b", "--subject", "subject-b", "--model", "model-b"],
+                store_factory=lambda: FakeStore({("client-a", "subject-a"): {"expires_at": 9999999999}}),
+                authority_factory=object, output=output, config_dir=directory,
+                image_diagnostic_pilot=True,
+                image_diagnostic_catalog=lambda *_args: catalog_calls.append(_args),
+                image_diagnostic_transport=lambda *args: diagnostic_calls.append(args),
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.getvalue())["state"], "image_diagnostic_unavailable")
+        self.assertEqual(catalog_calls, [])
+        self.assertEqual(diagnostic_calls, [])
