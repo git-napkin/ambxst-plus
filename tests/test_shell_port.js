@@ -80,6 +80,31 @@ assert.deepEqual(
 assert.equal(api.captureDimensionsMatch(axctlMonitor, 1280, 720), true);
 assert.equal(api.captureDimensionsMatch(axctlMonitor, 1600, 900), false);
 
+// Rotations 0 through 3 map full logical coverage into the native buffer.
+// Mirrored transforms are unsupported and must fail closed.
+for (const transform of [0, 1, 2, 3]) {
+    const output = {
+        ...api.monitorDescriptor({
+            width: 1280, height: 720, scale: 1,
+            logical_width: 1280, logical_height: 720, transform
+        }),
+        name: "output"
+    };
+    const size = api.logicalSize(output);
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(api.cropRect(0, 0, size.width, size.height, output, 0, 0))),
+        { x: 0, y: 0, width: 1280, height: 720 }
+    );
+}
+assert.equal(api.cropRect(0, 0, 100, 100, {
+    ...api.monitorDescriptor({ width: 1280, height: 720, scale: 1, transform: 4 }),
+    x: 0, y: 0
+}, 0, 0), null);
+assert.equal(api.cropRect(0, 0, 100, 100, {
+    ...api.monitorDescriptor({ width: 1280, height: 720, scale: 1, transform: 7 }),
+    x: 0, y: 0
+}, 0, 0), null);
+
 // grim -s 1 on a rotated 1280x720 output returns the native 1280x720 buffer.
 // Map logical rotated coordinates back into that unrotated capture buffer.
 const rotatedCapture = {

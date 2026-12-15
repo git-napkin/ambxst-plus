@@ -100,6 +100,8 @@ function cropRect(x, y, width, height, monitor, originX, originY) {
         return null;
 
     const transform = Number(monitor?.transform || 0);
+    if (!Number.isInteger(transform) || transform < 0 || transform > 3)
+        return null;
     const physicalWidth = Number(monitor?.captureWidth) || Math.round(size.width * scale);
     const physicalHeight = Number(monitor?.captureHeight) || Math.round(size.height * scale);
     let left;
