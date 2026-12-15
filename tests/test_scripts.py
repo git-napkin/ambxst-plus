@@ -2984,6 +2984,43 @@ class TestComputerUse(unittest.TestCase):
         self.assertEqual(out["status"], "ok")
         self.assertEqual(seen, [("click", False), ("type", True)])
 
+    def test_batch_screenshots_stay_out_of_tool_text(self):
+        from unittest.mock import patch
+        from ai.tools.computer_use import UseComputerTool
+
+        ctx = _ctx(".", execution_profile={"computerUse": "AlwaysAllow"})
+        ctx.computer_use_approved = True
+        tool = UseComputerTool()
+        steps = {"actions": [{"action": "screenshot"}, {"action": "snapshot"}]}
+        for status in ("ok", "error"):
+            with self.subTest(status=status):
+                first = {"status": "ok", "image_base64": "first", "width": 800}
+                final = {"status": status, "image_base64": "last", "width": 640}
+                with patch.object(tool, "_one", side_effect=[first, final]):
+                    result = tool.execute(ctx, steps)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["image_base64"], "last")
+                self.assertEqual(result["results"], [
+                    {"status": "ok", "width": 800}, {"status": status, "width": 640},
+                ])
+
+        with patch.object(
+            tool,
+            "_one",
+            side_effect=[
+                {"status": "ok", "image_base64": "stale-image", "width": 800},
+                {"status": "ok", "action": "move", "x": 20, "y": 30},
+            ],
+        ):
+            result = tool.execute(ctx, {"actions": [{"action": "screenshot"}, {"action": "move"}]})
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("image_base64", result)
+        self.assertNotIn("stale-image", str(result))
+        self.assertEqual(result["results"], [
+            {"status": "ok", "width": 800},
+            {"status": "ok", "action": "move", "x": 20, "y": 30},
+        ])
+
     def test_snapshot_auto_shots_when_tree_unusable(self):
         from unittest.mock import patch
         from ai.tools.computer_use import UseComputerTool
