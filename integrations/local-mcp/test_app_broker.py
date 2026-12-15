@@ -16,6 +16,7 @@ from app_broker import runtime_socket_path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE_STDIO_SERVER = ROOT / "tests" / "local_mcp_fake_stdio_server.py"
+FAKE_BRIGHTNESS_SERVER = ROOT / "tests" / "local_mcp_fake_brightness_stdio_server.py"
 FAKE_BROKER = ROOT / "tests" / "local_mcp_fake_broker.py"
 SHORT_BROKER = ROOT / "tests" / "local_mcp_short_broker.py"
 ENV_PATH = {"PATH": os.defpath}
@@ -88,6 +89,101 @@ class AppBrokerTests(unittest.TestCase):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, bufsize=1, env=ENV_PATH,
         )
+
+    def _start_brightness_call(self, monitor="DP-test", value=73):
+        client = subprocess.Popen(
+            [sys.executable, "-I", "-u", str(FAKE_BRIGHTNESS_SERVER), self.socket_path],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1, env=ENV_PATH,
+        )
+        client.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                       "clientInfo": {"name": "fixture", "version": "1"}}}) + "\n")
+        client.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        client.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "set_brightness", "arguments": {"monitor": monitor,
+                                                                      "value": value}}}) + "\n")
+        client.stdin.flush()
+        self.assertEqual(read_line(client)["result"]["protocolVersion"], "2025-11-25")
+        return client
+
+    def _brightness_binding(self, message_type, event, approved=True, **overrides):
+        value = {"type": message_type, "handle": event["handle"], "approved": approved}
+        if approved:
+            value.update({"sessionId": SESSION_ID, "generation": SESSION_GENERATION,
+                "target": event["target"], "targetRevision": 11,
+                "monitorIdentity": "DP-test|fixture-model|4|100", "value": event["value"]})
+            value.update(overrides)
+        return value
+
+    def test_approved_brightness_requires_live_target_binding_and_fake_dispatch(self):
+        client = self._start_brightness_call()
+        try:
+            event = read_line(self.owner)
+            self.assertEqual((event["type"], event["action"], event["target"], event["value"]),
+                             ("request", "set_monitor_brightness", "DP-test", 73))
+            self._owner_write(self._brightness_binding("decision", event))
+            self.assertEqual(read_line(self.owner), {"type": "before_brightness", "handle": event["handle"]})
+            self._owner_write(self._brightness_binding("before_brightness_result", event))
+            self.assertEqual(read_line(self.owner), {"type": "dispatch_brightness",
+                "handle": event["handle"], "target": "DP-test", "value": 73})
+            self._owner_write(self._brightness_binding("brightness_dispatched", event))
+            result = read_line(client)
+            self.assertEqual(result["result"]["content"][0]["text"],
+                             "Dispatched brightness 73% to DP-test.")
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": True})
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_brightness_binding_mismatch_denies_before_dispatch(self):
+        client = self._start_brightness_call(value=47)
+        try:
+            event = read_line(self.owner)
+            self._owner_write(self._brightness_binding("decision", event, value=48))
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": False})
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_stale_display_denied_at_pre_dispatch_check(self):
+        client = self._start_brightness_call(value=56)
+        try:
+            event = read_line(self.owner)
+            self._owner_write(self._brightness_binding("decision", event))
+            self.assertEqual(read_line(self.owner), {"type": "before_brightness", "handle": event["handle"]})
+            self._owner_write(self._brightness_binding("before_brightness_result", event,
+                                                        approved=False))
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": False})
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
+
+    def test_cancel_after_approval_prevents_brightness_result(self):
+        client = self._start_brightness_call(value=38)
+        try:
+            event = read_line(self.owner)
+            self._owner_write(self._brightness_binding("decision", event))
+            self.assertEqual(read_line(self.owner), {"type": "before_brightness", "handle": event["handle"]})
+            self._owner_write(self._brightness_binding("before_brightness_result", event))
+            self.assertEqual(read_line(self.owner), {"type": "dispatch_brightness",
+                "handle": event["handle"], "target": "DP-test", "value": 38})
+            self._owner_write({"type": "cancel", "handle": event["handle"]})
+            self.assertTrue(read_line(client)["result"]["isError"])
+            self.assertEqual(read_line(self.owner), {"type": "complete",
+                "handle": event["handle"], "success": False})
+        finally:
+            client.terminate()
+            client.wait(timeout=2)
+            self._close_process(client)
 
     def _start_capture_call(self):
         client = self._start_mcp_server()
@@ -327,6 +423,15 @@ class AppBrokerTests(unittest.TestCase):
         client.send(b'{"version":1,"action":"capture_named_output","target":"DP-test","target":"DP-2"}')
         self.assertEqual(json.loads(client.recv(128)), {"version": 1, "approved": False})
         client.close()
+
+    def test_brightness_request_validation_rejects_bool_range_and_extra_fields(self):
+        for value in (True, 0, 101):
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            client.connect(self.socket_path)
+            client.send(json.dumps({"version": 1, "action": "set_monitor_brightness",
+                                    "target": "DP-test", "value": value}).encode())
+            self.assertEqual(json.loads(client.recv(128)), {"version": 1, "approved": False})
+            client.close()
 
     def test_stale_generation_is_rejected_before_app_backend_stage(self):
         client = self._start_capture_call()

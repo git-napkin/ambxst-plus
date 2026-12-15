@@ -28,6 +28,8 @@ Each named-output request is one bounded typed message on one connection. The UI
 
 `LocalMcpConsent` and `LocalMcpApprovalCard` use a separate namespace from agent `call_id`s. Approval is single-use and bound to the current app session, generation, target, target revision, output geometry and live connection. Reject, popup dismissal, timeout, stale context, lock, or connection close deny the capture. The card shows a kernel-session UID/PID label without claiming executable identity.
 
+The app-consent stdio server also offers a typed `set_brightness` tool with a 1–100 percentage. The approval card names the exact output and percentage. Dispatch is limited to a display whose model maps uniquely to one detected DDC bus and one shell screen; internal `brightnessctl` class-wide writes and ambiguous or fallback bus assignments are unavailable. The app rechecks the model/bus identity and session binding immediately before the delayed DDC write. This mapping has only synthetic coverage in this environment; monitor enumeration and physical DDC behavior were not validated against hardware.
+
 The session defaults off and starts only from the assistant UI. The broker requires a session binding from its owner process. Each request is reconfirmed by the owner immediately before capture and before sending the result. QML tests run headless with theme/component stubs; Python end-to-end fixtures inject a synthetic image backend and do not invoke the live capture command.
 
 The direct legacy `--allow-capture` path remains separate from the app-owned consent session.

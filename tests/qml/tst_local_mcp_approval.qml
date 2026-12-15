@@ -16,6 +16,7 @@ TestCase {
         target: "DP-test",
         targetRevision: 4,
         generation: 2,
+        brightnessIdentity: "DP-test|model|4|100",
         outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
     })
 
@@ -74,6 +75,12 @@ TestCase {
     }
 
     SignalSpy {
+        id: brightnessApprovalSpy
+        target: consent
+        signalName: "brightnessApproved"
+    }
+
+    SignalSpy {
         id: sessionStopSpy
         target: consent
         signalName: "sessionStopRequested"
@@ -102,6 +109,7 @@ TestCase {
         fakeBackend.captures = [];
         decisionSpy.clear();
         captureApprovalSpy.clear();
+        brightnessApprovalSpy.clear();
         sessionStopSpy.clear();
         fakeNow = 100000;
         appContext = ({
@@ -110,6 +118,7 @@ TestCase {
             target: "DP-test",
             targetRevision: 4,
             generation: 2,
+            brightnessIdentity: "DP-test|model|4|100",
             outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
         });
     }
@@ -140,6 +149,34 @@ TestCase {
         const request = captureRequest(handle, connectionId, expiresAt);
         request.action = "capture.named_output";
         return request;
+    }
+
+    function appBrightnessRequest(handle, connectionId, expiresAt) {
+        return { handle: handle || "G".repeat(43),
+            connectionId: connectionId || "H".repeat(43), peerUid: 1000, peerPid: 4321,
+            action: "brightness.set_named_monitor", value: 73,
+            monitorIdentity: "DP-test|model|4|100", target: "DP-test",
+            targetRevision: 4, expiresAt: expiresAt || fakeNow + 10000 };
+    }
+
+    function test_brightness_requires_exact_target_identity_and_approval() {
+        verify(consent.receiveBrokerRequest(appBrightnessRequest()))
+        compare(consent.pendingRequest.target, "DP-test")
+        compare(consent.pendingRequest.value, 73)
+        compare(consent.pendingRequest.monitorIdentity, "DP-test|model|4|100")
+        verify(consent.approve(consent.pendingRequest.handle))
+        compare(brightnessApprovalSpy.count, 1)
+        compare(brightnessApprovalSpy.signalArguments[0][0].value, 73)
+        verify(!consent.receiveBrokerRequest(appBrightnessRequest()))
+        appContext.brightnessIdentity = "DP-test|different-bus|8|100"
+        verify(!consent.receiveBrokerRequest(appBrightnessRequest("K".repeat(43), "L".repeat(43))))
+    }
+
+    function test_brightness_lock_revokes_pending_request() {
+        verify(consent.receiveBrokerRequest(appBrightnessRequest()))
+        verify(consent.appLockChanged(true))
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(brightnessApprovalSpy.count, 0)
     }
 
     function test_fakeBrokerRequestFlowsThroughVisibleCardToFakeAction() {

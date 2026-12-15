@@ -59,6 +59,34 @@ Singleton {
         return monitors.find(m => m.screen === screen);
     }
 
+    // Consent-backed writes are limited to displays with an unambiguous
+    // screen-model -> DDC-bus mapping. Internal brightnessctl writes use the
+    // whole backlight class, and the normal fallback mapping is order-based.
+    function consentMonitorForScreen(screenName: string): var {
+        const screens = Quickshell.screens.filter(screen => screen && screen.name === screenName);
+        if (screens.length !== 1)
+            return null;
+        const screen = screens[0];
+        const model = String(screen.model || "").trim().toLowerCase();
+        if (!model)
+            return null;
+        const modelScreens = Quickshell.screens.filter(candidate =>
+            candidate && String(candidate.model || "").trim().toLowerCase() === model);
+        const entries = ddcMonitors.filter(entry => entry && entry.busNum
+            && String(entry.model || "").trim().toLowerCase() === model);
+        if (modelScreens.length !== 1 || entries.length !== 1)
+            return null;
+        const matches = monitors.filter(monitor => monitor && monitor.screen === screen);
+        if (matches.length !== 1)
+            return null;
+        const monitor = matches[0];
+        if (!monitor.ready || !monitor.isDdc || !/^\d+$/.test(String(monitor.busNum))
+                || monitor.ddcEntry.busNum !== entries[0].busNum)
+            return null;
+        return { monitor: monitor, identity: [screenName, model, monitor.busNum,
+            monitor.rawMaxBrightness].join("|") };
+    }
+
     function increaseBrightness(): void {
         const focused = AxctlService.focusedMonitor;
         if (!focused || !focused.name)
@@ -194,6 +222,30 @@ Singleton {
         property int rawMaxBrightness: 100
         property real brightness
         property bool ready: false
+        property real consentValue: 0.5
+        property var consentGuard: null
+        property var consentCompletion: null
+
+        readonly property Timer consentSetTimer: Timer {
+            interval: monitor.isDdc ? 300 : 0
+            repeat: false
+            onTriggered: {
+                const guard = monitor.consentGuard;
+                const completion = monitor.consentCompletion;
+                const value = monitor.consentValue;
+                monitor.consentGuard = null;
+                monitor.consentCompletion = null;
+                if (typeof guard !== "function" || !guard()) {
+                    if (typeof completion === "function")
+                        completion(false);
+                    return;
+                }
+                monitor.brightness = value;
+                monitor.syncBrightness();
+                if (typeof completion === "function")
+                    completion(true);
+            }
+        }
 
         onBrightnessChanged: {
             if (monitor.ready) {
@@ -269,6 +321,18 @@ Singleton {
             value = Math.max(0.01, Math.min(1, value));
             monitor.brightness = value;
             setTimer.restart();
+        }
+
+        function setBrightnessWithConsent(value: real, guard: var, completion: var): bool {
+            if (!monitor.ready || !monitor.isDdc || !monitor.busNum
+                    || monitor.consentSetTimer.running
+                    || typeof guard !== "function" || typeof completion !== "function")
+                return false;
+            monitor.consentValue = Math.max(0.01, Math.min(1, value));
+            monitor.consentGuard = guard;
+            monitor.consentCompletion = completion;
+            monitor.consentSetTimer.restart();
+            return true;
         }
 
         Component.onCompleted: {

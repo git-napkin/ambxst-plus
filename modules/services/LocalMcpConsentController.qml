@@ -32,10 +32,15 @@ QtObject {
     signal fakeActionApproved(var request)
     signal fakeCaptureApproved(var request)
     signal captureApproved(var request)
+    signal brightnessApproved(var request)
     signal sessionStopRequested()
 
     function _captureAction(action) {
         return action === "fake.capture_named_output" || action === "capture.named_output";
+    }
+
+    function _monitorBrightnessAction(action) {
+        return action === "brightness.set_named_monitor";
     }
 
     function _opaqueHandle(value) {
@@ -45,7 +50,7 @@ QtObject {
     function _contextMatches(request) {
         if (typeof contextProvider !== "function")
             return false;
-        const current = contextProvider(request.target);
+        const current = contextProvider(request.target, request.action);
         return !!current
             && current.locked === false
             && current.sessionId === request.appSessionId
@@ -56,7 +61,11 @@ QtObject {
             && (!_captureAction(request.action)
                 || (_validOutputGeometry(current.outputGeometry)
                     && MonitorGeometry.captureDimensionsMatch(current.outputGeometry,
-                        request.geometry.width, request.geometry.height)));
+                        request.geometry.width, request.geometry.height)))
+            && (!_monitorBrightnessAction(request.action)
+                || (current.brightnessIdentity === request.monitorIdentity
+                    && Number.isInteger(request.value) && request.value >= 1
+                    && request.value <= 100));
     }
 
     function _validGeometry(value) {
@@ -80,7 +89,11 @@ QtObject {
             return false;
         const expectedKeys = ["handle", "connectionId", "peerUid", "peerPid", "action",
             "target", "targetRevision", "expiresAt"];
-        expectedKeys.push(_captureAction(payload.action) ? "geometry" : "value");
+        expectedKeys.push(_captureAction(payload.action) ? "geometry"
+            : (payload.action === "brightness.set_named_monitor"
+                ? "monitorIdentity" : "value"));
+        if (payload.action === "brightness.set_named_monitor")
+            expectedKeys.push("value");
         if (Object.keys(payload).length !== expectedKeys.length
                 || expectedKeys.some(key => !Object.prototype.hasOwnProperty.call(payload, key)))
             return false;
@@ -89,11 +102,16 @@ QtObject {
                 || usedHandles[payload.handle] || usedConnections[payload.connectionId]
                 || !Number.isInteger(payload.peerUid) || payload.peerUid < 0
                 || !Number.isInteger(payload.peerPid) || payload.peerPid <= 0
-                || !["fake.set_brightness", "fake.capture_named_output", "capture.named_output"].includes(payload.action)
+                || !["fake.set_brightness", "fake.capture_named_output", "capture.named_output", "brightness.set_named_monitor"].includes(payload.action)
                 || (payload.action === "fake.set_brightness"
                     && (!Number.isInteger(payload.value) || payload.value < 10 || payload.value > 100))
                 || (_captureAction(payload.action)
                     && (!_validGeometry(payload.geometry)
+                        || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
+                || (_monitorBrightnessAction(payload.action)
+                    && (!Number.isInteger(payload.value) || payload.value < 1 || payload.value > 100
+                        || typeof payload.monitorIdentity !== "string"
+                        || payload.monitorIdentity.length < 1 || payload.monitorIdentity.length > 256
                         || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
                 || typeof payload.target !== "string" || !payload.target
                 || payload.target.length > 128
@@ -106,7 +124,7 @@ QtObject {
             return false;
         if (typeof contextProvider !== "function")
             return false;
-        const current = contextProvider(payload.target);
+        const current = contextProvider(payload.target, payload.action);
         if (!current || current.locked !== false || current.target !== payload.target
                 || current.targetRevision !== payload.targetRevision
                 || !Number.isInteger(current.targetRevision)
@@ -118,6 +136,9 @@ QtObject {
                     || !MonitorGeometry.captureDimensionsMatch(current.outputGeometry,
                         payload.geometry.width, payload.geometry.height)))
             return false;
+        if (_monitorBrightnessAction(payload.action)
+                && current.brightnessIdentity !== payload.monitorIdentity)
+            return false;
 
         pendingRequest = {
             handle: payload.handle,
@@ -128,6 +149,7 @@ QtObject {
                 + ", PID " + payload.peerPid + ")",
             action: payload.action,
             value: payload.value,
+            monitorIdentity: payload.monitorIdentity,
             geometry: _captureAction(payload.action)
                 ? { width: payload.geometry.width, height: payload.geometry.height } : null,
             target: current.target,
@@ -208,6 +230,8 @@ QtObject {
                 fakeCaptureApproved(request);
             else if (request.action === "capture.named_output")
                 captureApproved(request);
+            else if (request.action === "brightness.set_named_monitor")
+                brightnessApproved(request);
             else
                 fakeActionApproved(request);
         }

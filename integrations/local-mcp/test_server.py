@@ -249,7 +249,8 @@ open(sys.argv[1], "w", encoding="ascii").write(f"{os.getpid()} {child.pid}")
             call("capture", output="../tmp"),
             call("capture", output="DP-1", path="/tmp/x"),
         ])
-        listed = responses[1]["result"]["tools"][-1]
+        listed = next(item for item in responses[1]["result"]["tools"]
+                       if item["name"] == "capture")
         self.assertEqual(listed["inputSchema"]["required"], ["output"])
         self.assertFalse(listed["inputSchema"]["additionalProperties"])
         self.assertEqual(responses[2]["result"]["content"][0]["data"], "ZmFrZQ==")
@@ -263,6 +264,31 @@ open(sys.argv[1], "w", encoding="ascii").write(f"{os.getpid()} {child.pid}")
         response = exchange(server.Server(capture=True, app_consent_client=approval),
                             [call("capture", output="DP-1")])
         self.assertTrue(response[-1]["result"]["isError"])
+
+    def test_app_consent_brightness_is_typed_and_not_available_without_broker(self):
+        class Approval:
+            def __init__(self):
+                self.calls = []
+
+            def set_monitor_brightness(self, monitor, value):
+                self.calls.append((monitor, value))
+                return {"type": "text", "text": f"Dispatched brightness {value}% to {monitor}."}
+
+        approval = Approval()
+        responses = exchange(server.Server(app_consent_client=approval), [
+            {"id": 2, "method": "tools/list"},
+            call("set_brightness", monitor="DP-1", value=73),
+            call("set_brightness", monitor="DP-1", value=True),
+            call("set_brightness", monitor="../DP-1", value=73),
+        ])
+        names = [item["name"] for item in responses[1]["result"]["tools"]]
+        self.assertIn("set_brightness", names)
+        self.assertEqual(responses[2]["result"]["content"][0]["text"],
+                         "Dispatched brightness 73% to DP-1.")
+        self.assertTrue(all(item["result"]["isError"] for item in responses[3:]))
+        self.assertEqual(approval.calls, [("DP-1", 73)])
+        direct = exchange(server.Server(), [{"id": 2, "method": "tools/list"}])[1]
+        self.assertNotIn("set_brightness", [item["name"] for item in direct["result"]["tools"]])
 
     def test_partial_app_image_is_discarded_as_tool_error(self):
         with tempfile.TemporaryDirectory() as temp:

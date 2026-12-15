@@ -105,7 +105,7 @@ StyledRect {
                         .arg(root.request.target)
                         .arg(root.request.geometry.width)
                         .arg(root.request.geometry.height)
-                    : qsTr("Set brightness to %1 on %2?")
+                    : qsTr("Set brightness to %1% on %2?")
                         .arg(root.request.value).arg(root.request.target))
                 : ""
             color: Colors.overSurface

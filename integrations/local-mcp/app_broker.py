@@ -99,13 +99,22 @@ def _decode_request(frame):
         object_pairs_hook=_reject_duplicate_keys,
         parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
     )
-    if (not isinstance(request, dict)
-            or set(request) != {"version", "action", "target"}
-            or type(request["version"]) is not int or request["version"] != 1
-            or request["action"] != "capture_named_output"
-            or not isinstance(request["target"], str)
-            or not OUTPUT_NAME.fullmatch(request["target"])):
-        raise ValueError("unsupported capture request")
+    if (not isinstance(request, dict) or type(request.get("version")) is not int
+            or request["version"] != 1):
+        raise ValueError("unsupported local-control request")
+    if request.get("action") == "capture_named_output":
+        valid = (set(request) == {"version", "action", "target"}
+                 and isinstance(request["target"], str)
+                 and OUTPUT_NAME.fullmatch(request["target"]))
+    elif request.get("action") == "set_monitor_brightness":
+        valid = (set(request) == {"version", "action", "target", "value"}
+                 and isinstance(request["target"], str)
+                 and OUTPUT_NAME.fullmatch(request["target"])
+                 and type(request["value"]) is int and 1 <= request["value"] <= 100)
+    else:
+        valid = False
+    if not valid:
+        raise ValueError("unsupported local-control request")
     return request
 
 
@@ -270,15 +279,25 @@ def _valid_owner_binding(value, kind, handle, request, session):
         return False
     if value.get("approved") is False:
         return set(value) == keys
-    expected = keys | {"sessionId", "generation", "target", "targetRevision", "width", "height"}
+    common = {"sessionId", "generation", "target", "targetRevision"}
+    action_fields = ({"width", "height"} if request["action"] == "capture_named_output"
+                     else {"monitorIdentity", "value"})
+    expected = keys | common | action_fields
+    if request["action"] == "capture_named_output":
+        action_valid = (type(value.get("width")) is int and 0 < value["width"] <= 8192
+                        and type(value.get("height")) is int and 0 < value["height"] <= 8192
+                        and value["width"] * value["height"] <= 16777216)
+    else:
+        action_valid = (isinstance(value.get("monitorIdentity"), str)
+                        and 1 <= len(value["monitorIdentity"]) <= 256
+                        and type(value.get("value")) is int
+                        and value["value"] == request["value"])
     return (value.get("approved") is True and set(value) == expected
             and value["sessionId"] == session["sessionId"]
             and type(value["generation"]) is int and value["generation"] == session["generation"]
             and value["target"] == request["target"]
             and type(value["targetRevision"]) is int and value["targetRevision"] >= 0
-            and type(value["width"]) is int and 0 < value["width"] <= 8192
-            and type(value["height"]) is int and 0 < value["height"] <= 8192
-            and value["width"] * value["height"] <= 16777216)
+            and action_valid)
 
 
 def _backend_factory(target, cancel_check):
@@ -331,8 +350,7 @@ def _set_request_live(connection, stdin, owner_stdout, handle, expected_type,
                              time.monotonic() + OWNER_CONFIRM_SECONDS)
     return (_valid_owner_binding(command, expected_type + "_result", handle, request, session)
             and command["approved"] is True
-            and all(command[key] == binding[key] for key in ("sessionId", "generation", "target",
-                "targetRevision", "width", "height"))
+            and all(command.get(key) == binding[key] for key in binding)
             and time.monotonic() < approval_deadline and _live_connection(connection))
 
 
@@ -358,6 +376,7 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
             "action": request["action"],
             "target": request["target"],
             "expiresAt": expires_at,
+            **({"value": request["value"]} if "value" in request else {}),
         }, separators=(",", ":")) + "\n")
         owner_stdout.flush()
         approval_deadline = time.monotonic() + approval_seconds
@@ -373,13 +392,34 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
         if decision["approved"] is not True:
             _send_frame(connection, {"version": 1, "approved": False})
             return
-        binding = {key: decision[key] for key in ("sessionId", "generation", "target",
-                   "targetRevision", "width", "height")}
+        common = ("sessionId", "generation", "target", "targetRevision")
+        action_fields = (("width", "height") if request["action"] == "capture_named_output"
+                         else ("monitorIdentity", "value"))
+        binding = {key: decision[key] for key in (*common, *action_fields)}
         action_deadline = time.monotonic() + 25
         cancellation = RequestCancellation(connection, owner_stdin, handle, action_deadline)
+        pre_action = ("before_capture" if request["action"] == "capture_named_output"
+                      else "before_brightness")
         if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
-                "before_capture", request, session, binding, action_deadline):
+                pre_action, request, session, binding, action_deadline):
             _send_frame(connection, {"version": 1, "approved": False})
+            return
+        if request["action"] == "set_monitor_brightness":
+            owner_stdout.write(json.dumps({"type": "dispatch_brightness", "handle": handle,
+                "target": request["target"], "value": request["value"]}, separators=(",", ":")) + "\n")
+            owner_stdout.flush()
+            dispatched = _owner_message(owner_stdin, connection, handle,
+                "brightness_dispatched", action_deadline)
+            if (not _valid_owner_binding(dispatched, "brightness_dispatched", handle,
+                    request, session)
+                    or dispatched["approved"] is not True
+                    or any(dispatched.get(key) != binding[key] for key in binding)
+                    or time.monotonic() >= action_deadline or not _live_connection(connection)):
+                _send_frame(connection, {"version": 1, "approved": False})
+                return
+            _send_frame(connection, {"version": 1, "approved": True,
+                "target": request["target"], "value": request["value"]})
+            completed = True
             return
         factory = capture_backend_factory or _backend_factory
         backend = factory(request["target"], cancellation.check)

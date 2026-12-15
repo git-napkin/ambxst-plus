@@ -27,7 +27,7 @@ Singleton {
     LocalMcpConsentController {
         id: controller
         enabled: false
-        contextProvider: target => root.currentContext(target)
+        contextProvider: (target, action) => root.currentContext(target, action)
     }
 
     Connections {
@@ -90,9 +90,16 @@ Singleton {
 
     function receiveBrokerRequest(payload) {
         if (!sessionActive || !brokerReady || !payload || payload.type !== "request"
-                || payload.action !== "capture_named_output")
+                || !["capture_named_output", "set_monitor_brightness"].includes(payload.action))
             return false;
-        const context = currentContext(payload.target);
+        const isBrightness = payload.action === "set_monitor_brightness";
+        if (isBrightness && Object.values(brokerBindings).some(binding =>
+                binding.action === "brightness.set_named_monitor"
+                    && ["approved", "dispatching"].includes(binding.phase)))
+            return false;
+        if (isBrightness && (!Number.isInteger(payload.value) || payload.value < 1 || payload.value > 100))
+            return false;
+        const context = currentContext(payload.target, isBrightness ? "brightness.set_named_monitor" : "capture.named_output");
         if (!context)
             return false;
         return controller.receiveBrokerRequest({
@@ -100,12 +107,13 @@ Singleton {
             connectionId: payload.connectionId,
             peerUid: payload.peerUid,
             peerPid: payload.peerPid,
-            action: "capture.named_output",
+            action: isBrightness ? "brightness.set_named_monitor" : "capture.named_output",
             target: payload.target,
             targetRevision: context.targetRevision,
             expiresAt: payload.expiresAt,
-            geometry: { width: context.outputGeometry.captureWidth,
-                height: context.outputGeometry.captureHeight }
+            ...(isBrightness ? { value: payload.value, monitorIdentity: context.brightnessIdentity }
+                : { geometry: { width: context.outputGeometry.captureWidth,
+                    height: context.outputGeometry.captureHeight } })
         }) && rememberBrokerBinding(controller.pendingRequest);
     }
 
@@ -119,8 +127,11 @@ Singleton {
                 generation: request.generation,
                 target: request.target,
                 targetRevision: request.targetRevision,
-                width: request.geometry.width,
-                height: request.geometry.height,
+                action: request.action,
+                width: request.geometry ? request.geometry.width : 0,
+                height: request.geometry ? request.geometry.height : 0,
+                monitorIdentity: request.monitorIdentity || "",
+                value: request.value || 0,
                 expiresAt: request.expiresAt,
                 phase: "pending"
             }
@@ -140,26 +151,35 @@ Singleton {
         if (!binding || !sessionActive || !brokerReady
                 || GlobalStates.lockscreenVisible || Date.now() >= binding.expiresAt)
             return false;
-        const current = currentContext(binding.target);
+        const current = currentContext(binding.target, binding.action);
         return !!current && current.locked === false
             && current.sessionId === binding.sessionId
             && current.generation === binding.generation
             && current.target === binding.target
             && current.targetRevision === binding.targetRevision
-            && current.outputGeometry.captureWidth === binding.width
-            && current.outputGeometry.captureHeight === binding.height;
+            && (binding.action === "brightness.set_named_monitor"
+                ? current.brightnessIdentity === binding.monitorIdentity
+                : current.outputGeometry.captureWidth === binding.width
+                    && current.outputGeometry.captureHeight === binding.height);
     }
 
     function bindingMessage(type, binding, approved) {
         if (!approved)
             return { type: type, handle: binding.handle, approved: false };
-        return { type: type, handle: binding.handle, approved: true,
+        const result = { type: type, handle: binding.handle, approved: true,
             sessionId: binding.sessionId, generation: binding.generation,
-            target: binding.target, targetRevision: binding.targetRevision,
-            width: binding.width, height: binding.height };
+            target: binding.target, targetRevision: binding.targetRevision };
+        if (binding.action === "brightness.set_named_monitor") {
+            result.monitorIdentity = binding.monitorIdentity;
+            result.value = binding.value;
+        } else {
+            result.width = binding.width;
+            result.height = binding.height;
+        }
+        return result;
     }
 
-    function currentContext(target) {
+    function currentContext(target, action) {
         if (!sessionActive || GlobalStates.lockscreenVisible)
             return null;
         const appSessionId = sessionId;
@@ -175,9 +195,14 @@ Singleton {
             const height = Number(descriptor.captureHeight || descriptor.height || screen.height);
             if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
                 return null;
+            const brightness = action === "brightness.set_named_monitor"
+                ? Brightness.consentMonitorForScreen(screen.name) : null;
+            if (action === "brightness.set_named_monitor" && !brightness)
+                return null;
+            const brightnessIdentity = brightness ? brightness.identity : "";
             const geometryKey = JSON.stringify([screen.name, width, height, descriptor.x,
                 descriptor.y, descriptor.scale, descriptor.transform, descriptor.logicalWidth,
-                descriptor.logicalHeight]);
+                descriptor.logicalHeight, brightnessIdentity]);
             let revision = 0;
             for (let j = 0; j < outputRevisionEntries.length; j++) {
                 if (outputRevisionEntries[j].target === screen.name) {
@@ -193,6 +218,7 @@ Singleton {
             }
             return { locked: false, sessionId: appSessionId, generation: generationSnapshot,
                 target: screen.name, targetRevision: revision,
+                brightnessIdentity: brightnessIdentity,
                 outputGeometry: { captureWidth: width, captureHeight: height } };
         }
         return null;
@@ -258,6 +284,34 @@ Singleton {
                 binding || { handle: message.handle }, approved)) + "\n");
             if (!approved)
                 removeBrokerBinding(message.handle);
+        } else if (message.type === "before_brightness") {
+            const binding = brokerBindings[message.handle];
+            const approved = !!binding && binding.action === "brightness.set_named_monitor"
+                && binding.phase === "approved" && bindingMatchesCurrent(binding);
+            if (approved)
+                binding.phase = "dispatching";
+            broker.write(JSON.stringify(bindingMessage("before_brightness_result",
+                binding || { handle: message.handle }, approved)) + "\n");
+            if (!approved)
+                removeBrokerBinding(message.handle);
+        } else if (message.type === "dispatch_brightness") {
+            const binding = brokerBindings[message.handle];
+            const selected = binding && binding.phase === "dispatching" && bindingMatchesCurrent(binding)
+                ? Brightness.consentMonitorForScreen(binding.target) : null;
+            if (!selected || selected.identity !== binding.monitorIdentity || message.target !== binding.target
+                    || message.value !== binding.value
+                    || !selected.monitor.setBrightnessWithConsent(binding.value / 100,
+                        () => root.bindingMatchesCurrent(binding) && binding.phase === "dispatching",
+                        success => {
+                            const valid = success === true && root.bindingMatchesCurrent(binding);
+                            broker.write(JSON.stringify(bindingMessage("brightness_dispatched", binding, valid)) + "\n");
+                            if (!valid)
+                                root.removeBrokerBinding(binding.handle);
+                        })) {
+                broker.write(JSON.stringify(bindingMessage("brightness_dispatched",
+                    binding || { handle: message.handle }, false)) + "\n");
+                removeBrokerBinding(message.handle);
+            }
         } else if (message.type === "disconnected") {
             controller.connectionClosed(message.handle);
             removeBrokerBinding(message.handle);
