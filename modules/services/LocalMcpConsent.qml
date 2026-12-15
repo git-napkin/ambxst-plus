@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import Quickshell
+import qs.modules.globals
 
 Singleton {
     id: root
@@ -27,6 +28,13 @@ Singleton {
         }
     }
 
+    Connections {
+        target: GlobalStates
+        function onLockscreenVisibleChanged() {
+            controller.appLockChanged(GlobalStates.lockscreenVisible);
+        }
+    }
+
     function receiveBrokerRequest(payload) {
         return controller.receiveBrokerRequest(payload);
     }
@@ -49,5 +57,9 @@ Singleton {
 
     function invalidate() {
         return controller.invalidate();
+    }
+
+    function appLockChanged(locked) {
+        return controller.appLockChanged(locked);
     }
 }

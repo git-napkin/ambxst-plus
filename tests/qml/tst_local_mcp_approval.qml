@@ -12,6 +12,7 @@ TestCase {
     property real fakeNow: 100000
     property var appContext: ({
         sessionId: "app-session-test",
+        locked: false,
         target: "DP-test",
         targetRevision: 4,
         generation: 2
@@ -74,6 +75,7 @@ TestCase {
         fakeNow = 100000;
         appContext = ({
             sessionId: "app-session-test",
+            locked: false,
             target: "DP-test",
             targetRevision: 4,
             generation: 2
@@ -183,6 +185,39 @@ TestCase {
         appContext.generation += 1
         verify(!card.approveRequest())
         compare(decisionSpy.signalArguments[1][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_disablingControllerDeniesPendingRequest() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        consent.enabled = false
+
+        verify(!consent.approve("A".repeat(43)))
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+        consent.enabled = true
+    }
+
+    function test_appLockInvalidatesPendingRequestImmediately() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        appContext.locked = true
+
+        verify(consent.appLockChanged(true))
+
+        verify(!consent.approve("A".repeat(43)))
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_lockedAppCannotReceiveNewRequest() {
+        appContext.locked = true
+
+        verify(!consent.receiveBrokerRequest(brokerRequest()))
+        compare(consent.pendingRequest, null)
         compare(fakeBackend.actions.length, 0)
     }
 

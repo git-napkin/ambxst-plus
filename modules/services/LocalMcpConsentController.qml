@@ -14,6 +14,10 @@ QtObject {
     property var pendingRequest: null
     property var usedHandles: ({})
     property var usedConnections: ({})
+    onEnabledChanged: {
+        if (!enabled)
+            invalidate();
+    }
     property Timer expiryTimer: Timer {
         interval: root.expiryTimerIntervalOverride >= 0
             ? root.expiryTimerIntervalOverride
@@ -35,6 +39,7 @@ QtObject {
             return false;
         const current = contextProvider();
         return !!current
+            && current.locked === false
             && current.sessionId === request.appSessionId
             && current.target === request.target
             && Number.isInteger(current.targetRevision)
@@ -64,7 +69,7 @@ QtObject {
         if (typeof contextProvider !== "function")
             return false;
         const current = contextProvider();
-        if (!current || current.target !== payload.target
+        if (!current || current.locked !== false || current.target !== payload.target
                 || current.targetRevision !== payload.targetRevision
                 || !Number.isInteger(current.targetRevision)
                 || typeof current.sessionId !== "string" || !current.sessionId
@@ -118,6 +123,12 @@ QtObject {
 
     function popupDismissed() {
         return pendingRequest ? dismiss(pendingRequest.handle) : false;
+    }
+
+    function appLockChanged(locked) {
+        if (locked === true)
+            return invalidate();
+        return false;
     }
 
     function connectionClosed(handle) {
