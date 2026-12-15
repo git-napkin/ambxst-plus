@@ -815,6 +815,8 @@ Singleton {
             origin_x: fullScreen ? Math.min(...screens.map(s => s.origin_x)) : mon.origin_x,
             origin_y: fullScreen ? Math.min(...screens.map(s => s.origin_y)) : mon.origin_y,
             monitor_scale: fullScreen ? 1 : mon.scale,
+            capture_width: fullScreen ? 0 : mon.captureWidth,
+            capture_height: fullScreen ? 0 : mon.captureHeight,
             window_title: win ? (win.title || "") : ""
         };
         if (win && !fullScreen) {

@@ -557,6 +557,24 @@ QtObject {
     property var _silentMeta: ({})
     property string _silentRaw: ""
     property string _silentOut: ""
+    property Process silentIdentify: Process {
+        command: ["identify", "-format", "%w %h", root._silentRaw]
+        stdout: StdioCollector {}
+        onExited: exitCode => {
+            const opts = root._silentMeta || {};
+            const dimensions = silentIdentify.stdout.text.trim().split(/\s+/).map(Number);
+            if (exitCode !== 0 || !MonitorGeometry.captureDimensionsMatch(
+                    { captureWidth: opts.capture_width, captureHeight: opts.capture_height },
+                    dimensions[0], dimensions[1])) {
+                root._silentDone({ error: "Captured output dimensions do not match monitor geometry" });
+                return;
+            }
+            const geom = Math.round(opts.cropW) + "x" + Math.round(opts.cropH)
+                + "+" + Math.round(opts.cropX || 0) + "+" + Math.round(opts.cropY || 0);
+            silentCrop.command = ["convert", root._silentRaw, "-crop", geom, "+repage", root._silentOut];
+            silentCrop.running = true;
+        }
+    }
 
     function captureSilent(opts) {
         opts = opts || {};
@@ -604,9 +622,7 @@ QtObject {
             const cropW = Number(opts.cropW || 0);
             const cropH = Number(opts.cropH || 0);
             if (cropW > 0 && cropH > 0) {
-                const geom = Math.round(cropW) + "x" + Math.round(cropH) + "+" + Math.round(opts.cropX || 0) + "+" + Math.round(opts.cropY || 0);
-                silentCrop.command = ["convert", root._silentRaw, "-crop", geom, "+repage", root._silentOut];
-                silentCrop.running = true;
+                silentIdentify.running = true;
                 return;
             }
             silentCrop.command = ["cp", root._silentRaw, root._silentOut];
