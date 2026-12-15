@@ -114,6 +114,25 @@ class PlanImageDiagnosticTests(unittest.TestCase):
         self.assertEqual(result.status, "not_verified")
         self.assertNotIn("unsupported", result.detail.lower())
 
+    def test_only_exact_code_answer_verifies_whitespace_is_the_only_normalization(self):
+        for answer in (
+            "I cannot read the image; it is not 0384",
+            "The code is 0384",
+            "0384, but I am not sure",
+            "03840",
+        ):
+            response = FakeResponse(sse("response.output_text.delta", {"delta": answer}) +
+                                    sse("response.completed", {"response": {}}))
+            result = check_image_input(scope(), lambda _identity: "token", lambda *_args: response,
+                                       user_initiated=True, code_factory=lambda: "0384")
+            self.assertEqual(result.status, "not_verified", answer)
+
+        response = FakeResponse(sse("response.output_text.delta", {"delta": " \t03\n84  "}) +
+                                sse("response.completed", {"response": {}}))
+        result = check_image_input(scope(), lambda _identity: "token", lambda *_args: response,
+                                   user_initiated=True, code_factory=lambda: "0384")
+        self.assertEqual(result.status, "verified")
+
     def test_live_transport_is_never_selected_implicitly(self):
         with self.assertRaisesRegex(DiagnosticError, "No diagnostic transport"):
             check_image_input(scope(), lambda _identity: "synthetic-token", None,

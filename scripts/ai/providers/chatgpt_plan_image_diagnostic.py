@@ -22,7 +22,7 @@ _DIGITS = {
     "6": (7, 4, 7, 5, 7), "7": (7, 1, 2, 2, 2),
     "8": (7, 5, 7, 5, 7), "9": (7, 5, 7, 1, 7),
 }
-_CODE_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
+_FOUR_DIGITS = re.compile(r"\d{4}\Z")
 
 
 class DiagnosticError(ValueError):
@@ -55,7 +55,7 @@ class DiagnosticResult:
 
 def make_test_card_png(code: str) -> bytes:
     """Generate a tiny private synthetic code card without files or dependencies."""
-    if not re.fullmatch(r"\d{4}", code or ""):
+    if not _FOUR_DIGITS.fullmatch(code or ""):
         raise DiagnosticError("Diagnostic code must contain four digits.")
     scale, margin, gap = 4, 4, 3
     width = margin * 2 + (4 * 3 + 3 * gap) * scale
@@ -119,6 +119,12 @@ def _response_text(payload):
     return "".join(pieces)
 
 
+def _is_exact_code_answer(text, code):
+    """Allow whitespace formatting only; reject prose, disclaimers, and negation."""
+    normalized = "".join((text or "").split())
+    return normalized == code
+
+
 def check_image_input(scope: DiagnosticScope, resolve_access_token, transport, *, user_initiated=False,
                       code_factory=None) -> DiagnosticResult:
     """Run with a caller-supplied fake/approved transport; never performs implicit HTTP."""
@@ -175,7 +181,7 @@ def check_image_input(scope: DiagnosticScope, resolve_access_token, transport, *
         close = getattr(response, "close", None)
         if close:
             close()
-    matched = completed and any(value == code for value in _CODE_RE.findall("".join(chunks)))
+    matched = completed and _is_exact_code_answer("".join(chunks), code)
     if matched:
         return DiagnosticResult(scope, "verified", "This account and model read the generated test image.")
     return DiagnosticResult(scope, "not_verified", "Image input was not verified for this account and model.")
