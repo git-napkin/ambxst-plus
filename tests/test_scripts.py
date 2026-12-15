@@ -1608,6 +1608,160 @@ PNG_1X1 = (
 
 
 class TestComputerUse(unittest.TestCase):
+    def test_plan_route_agent_screenshot_round_trip_offline(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from ai.agent import Agent
+        from ai.providers.chatgpt_plan_computer_use import responses_input
+
+        class FakeProvider:
+            calls = 0
+            tools_seen = None
+            messages_seen = None
+
+            def stream_chat(self, messages, tools, temperature, max_tokens, model, api_key, endpoint=""):
+                from ai.providers.chatgpt_plan_computer_use import namespaced_tools
+                self.calls += 1
+                self.tools_seen = namespaced_tools(tools, model)
+                if self.calls == 1:
+                    yield {"type": "tool_call", "id": "shot-1", "name": "use_computer",
+                           "args": {"action": "screenshot"}}
+                else:
+                    self.messages_seen = messages
+                    yield {"type": "token", "text": "Screenshot received"}
+        provider = FakeProvider()
+        agent = Agent(stdin=StringIO(), stdout=StringIO())
+        agent.apply_init({
+            "execution_profile": {"computerUse": "AlwaysAllow"},
+            "enabled_tools": ["native"],
+            "model": {"provider": "chatgpt_plan", "model": "plan-vision",
+                      "client_id": "fixture-client", "subject": "fixture-user",
+                      "accepts_images": True},
+        })
+        agent.computer_use_approved = True
+        agent.ctx.computer_use_approved = True
+        agent.messages = [{"role": "user", "content": "Inspect the desktop."}]
+        emitted = []
+        agent.emit = emitted.append
+        agent._api_key = lambda: "fixture-token"
+
+        def fake_capture(ctx, args, raise_window=None):
+            ctx.computer_use_last_shot = {
+                "scale": 0.5, "monitor_scale": 2, "origin_x": 100,
+                "origin_y": 50, "crop_x": 20, "crop_y": 40,
+                "width": 640, "height": 480,
+            }
+            return {"status": "ok", "image_base64": "aGVsbG8=", "mime_type": "image/jpeg",
+                    "width": 640, "height": 480}
+        with patch("ai.agent.get_provider", return_value=provider), patch(
+            "ai.tools.computer_use._native", return_value={"ok": True}
+        ), patch("ai.tools.computer_use._capture", side_effect=fake_capture), patch(
+            "ai.tools.computer_use.atspi.snapshot_tree", return_value=[]
+        ), patch("ai.tools.computer_use._window_list", return_value=[]):
+            agent._run_turn()
+
+        namespaced = [t for t in provider.tools_seen if t.get("type") == "namespace"]
+        self.assertEqual([t["name"] for t in namespaced[0]["tools"]], ["request_computer_use", "use_computer"])
+        self.assertTrue(any(e.get("type") == "tool_result" for e in emitted))
+        tool_message = next(m for m in provider.messages_seen if m.get("role") == "tool")
+        self.assertNotIn("aGVsbG8=", tool_message["content"])
+        self.assertEqual(tool_message["attachments"][0]["base64"], "aGVsbG8=")
+        converted = responses_input([tool_message], agent.model)
+        image = next(part for item in converted for part in (item.get("content") or [])
+                     if part.get("type") == "input_image")
+        self.assertEqual(image["image_url"], "data:image/jpeg;base64,aGVsbG8=")
+        from ai.computer_use.coords import preview_to_logical
+        self.assertEqual(preview_to_logical(10, 20, agent.ctx.computer_use_last_shot),
+                         (120, 90))
+
+    def test_plan_dispatch_never_and_cancel_do_not_capture(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from ai.agent import Agent
+
+        agent = Agent(stdin=StringIO(), stdout=StringIO())
+        agent.apply_init({
+            "execution_profile": {"computerUse": "Never"},
+            "enabled_tools": ["native"],
+            "model": {"provider": "chatgpt_plan", "model": "plan-vision",
+                      "client_id": "fixture-client", "subject": "fixture-user",
+                      "accepts_images": True},
+        })
+        emitted = []
+        agent.emit = emitted.append
+        with patch("ai.tools.computer_use._capture") as capture, patch(
+            "ai.tools.computer_use._native"
+        ) as native:
+            denied = agent._dispatch_tool("request_computer_use", {"task_summary": "fixture"}, "never-1")
+        self.assertIn("Permission denied", denied["error"])
+        capture.assert_not_called()
+        native.assert_not_called()
+
+        agent.ctx.profile.computer_use = "AlwaysAllow"
+        agent.cancel_event.set()
+        with patch("ai.tools.computer_use._capture") as capture, patch(
+            "ai.tools.computer_use._native"
+        ) as native:
+            cancelled = agent._dispatch_tool("use_computer", {"action": "screenshot"}, "cancel-1")
+        self.assertEqual(cancelled["status"], "Cancelled")
+        capture.assert_not_called()
+        native.assert_not_called()
+
+    def test_plan_ask_grant_uses_app_approval(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from ai.agent import Agent
+
+        agent = Agent(stdin=StringIO(), stdout=StringIO())
+        agent.apply_init({
+            "execution_profile": {"computerUse": "AlwaysAsk"},
+            "enabled_tools": ["native"],
+            "model": {"provider": "chatgpt_plan", "model": "plan-vision",
+                      "client_id": "fixture-client", "subject": "fixture-user",
+                      "accepts_images": True},
+        })
+        emitted = []
+        agent.emit = emitted.append
+        with patch.object(agent, "wait_for_approval", return_value=("approve", None)), patch(
+            "ai.tools.computer_use._native", return_value={"ok": True}
+        ), patch("ai.tools.computer_use.atspi.probe", return_value=True), patch(
+            "ai.tools.computer_use.doctor.doctor_report", return_value={"can_click": True}
+        ):
+            result = agent._dispatch_tool(
+                "request_computer_use", {"task_summary": "inspect fixture"}, "grant-1"
+            )
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(agent.ctx.computer_use_approved)
+        self.assertIn("approval_required", [event["type"] for event in emitted])
+
+    def test_plan_critical_action_still_requests_app_approval(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from ai.agent import Agent
+
+        agent = Agent(stdin=StringIO(), stdout=StringIO())
+        agent.apply_init({
+            "execution_profile": {"computerUse": "AlwaysAllow"},
+            "enabled_tools": ["native"],
+            "model": {"provider": "chatgpt_plan", "model": "plan-vision",
+                      "client_id": "fixture-client", "subject": "fixture-user",
+                      "accepts_images": True},
+        })
+        agent.computer_use_approved = True
+        agent.ctx.computer_use_approved = True
+        emitted = []
+        agent.emit = emitted.append
+        with patch.object(agent, "wait_for_approval", return_value=("reject", None)), patch(
+            "ai.tools.computer_use._native"
+        ) as native:
+            result = agent._dispatch_tool(
+                "use_computer", {"action": "click", "name": "Pay now"}, "critical-1"
+            )
+        self.assertIn("approval_required", [event["type"] for event in emitted])
+        self.assertEqual(result["status"], "error")
+        self.assertIn("rejected", result["error"].lower())
+        native.assert_not_called()
+
     def test_policy_advertise(self):
         from ai.tools.registry import advertised_tool_names
         from ai.tools.computer_use import RequestComputerUseTool, UseComputerTool
