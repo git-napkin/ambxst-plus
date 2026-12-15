@@ -153,7 +153,9 @@ def prepare_payload(
         _run_convert(work, out_path, extra)
         with open(out_path, "rb") as fh:
             data = fh.read()
-        if len(data) > cap_bytes:
+        for _attempt in range(8):
+            if len(data) <= cap_bytes:
+                break
             ratio = max(0.2, (cap_bytes / float(len(data))) ** 0.5 * 0.9)
             shrink = os.path.join(tmp_dir, "shrink.png")
             _run_convert(work, shrink, ["-resize", "%s%%" % max(1, int(round(ratio * 100)))])
@@ -161,6 +163,8 @@ def prepare_payload(
             with open(out_path, "rb") as fh:
                 data = fh.read()
             work = shrink
+        if len(data) > cap_bytes:
+            raise RuntimeError("screenshot could not be reduced below the image byte limit")
         width, height = identify_size(out_path)
         durable = os.path.join(
             tempfile.gettempdir(),

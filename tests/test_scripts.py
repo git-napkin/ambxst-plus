@@ -2259,6 +2259,43 @@ class TestComputerUse(unittest.TestCase):
             self.assertLessEqual(payload["bytes"], payload["max_bytes"])
             self.assertEqual(payload["mime_type"], "image/png")
 
+    def test_payload_retries_until_encoded_image_fits(self):
+        from unittest.mock import patch
+        from ai.computer_use.screenshot import prepare_payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "fixture.png"
+            source.write_bytes(PNG_1X1)
+            encoded_sizes = iter((1800, 1300, 900))
+            encoded_calls = []
+
+            def fake_convert(_source, destination, _extra):
+                path = Path(destination)
+                if path.name == "out.jpg":
+                    size = next(encoded_sizes)
+                    encoded_calls.append(size)
+                    path.write_bytes(b"x" * size)
+                else:
+                    path.write_bytes(b"resize")
+
+            def fake_identify(path):
+                if Path(path).name == "fixture.png":
+                    return 4000, 3000
+                return 640, 480
+
+            with patch("ai.computer_use.screenshot._run_convert", side_effect=fake_convert), patch(
+                "ai.computer_use.screenshot.identify_size", side_effect=fake_identify
+            ):
+                result = prepare_payload(
+                    str(source), max_width=1280, max_height=1280,
+                    max_bytes=1024, fmt="jpeg", quality=70,
+                )
+            self.assertEqual(encoded_calls, [1800, 1300, 900])
+            self.assertEqual(result["bytes"], 900)
+            self.assertLessEqual(result["bytes"], result["max_bytes"])
+            self.assertEqual((result["width"], result["height"]), (640, 480))
+            self.assertAlmostEqual(result["scale"], 0.16)
+
     def test_compact_tree_and_selectors(self):
         from ai.computer_use.atspi import _states_from_flags, compact_tree, resolve_node
 
