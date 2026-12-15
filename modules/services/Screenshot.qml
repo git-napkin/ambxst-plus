@@ -268,11 +268,11 @@ QtObject {
                  name: s.name,
                  x: monitor?.x ?? s.x,
                  y: monitor?.y ?? s.y,
-                 logicalWidth: s.width,
-                 logicalHeight: s.height,
+                 logicalWidth: Number(monitor?.transform) % 2 === 1 ? s.height : s.width,
+                 logicalHeight: Number(monitor?.transform) % 2 === 1 ? s.width : s.height,
                  scale: MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio),
-                 captureWidth: monitor?.width ?? Math.round(s.width * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),
-                 captureHeight: monitor?.height ?? Math.round(s.height * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
+                 captureWidth: monitor?.width ?? Math.round((Number(monitor?.transform) % 2 === 1 ? s.height : s.width) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio)),
+                 captureHeight: monitor?.height ?? Math.round((Number(monitor?.transform) % 2 === 1 ? s.width : s.height) * MonitorGeometry.scaleFactor(monitor?.scale ?? s.devicePixelRatio))
              });
         }
         root.monitors = mappedMonitors;

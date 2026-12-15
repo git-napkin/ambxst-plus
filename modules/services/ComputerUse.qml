@@ -825,7 +825,8 @@ Singleton {
             const at = win.at || [0, 0];
             const size = win.size || [0, 0];
             const crop = MonitorGeometry.cropRect(at[0], at[1], size[0], size[1], {
-                logicalWidth: mon.width, logicalHeight: mon.height, scale: mon.scale,
+                logicalWidth: Number(mon.transform) % 2 === 1 ? mon.height : mon.width,
+                logicalHeight: Number(mon.transform) % 2 === 1 ? mon.width : mon.height, scale: mon.scale,
                 transform: mon.transform, captureWidth: Math.round((Number(mon.transform) % 2 === 1 ? mon.height : mon.width) * mon.scale),
                 captureHeight: Math.round((Number(mon.transform) % 2 === 1 ? mon.width : mon.height) * mon.scale)
             }, mon.origin_x, mon.origin_y);
