@@ -4,6 +4,8 @@
 let
   pythonEnv = pkgs.python3.withPackages (ps: [
     ps.cryptography
+    ps.pyjwt
+    ps.secretstorage
     ps.dbus-python
   ]);
 in
