@@ -58,7 +58,7 @@ assert.deepEqual(
     }, 100, 50))),
     { x: 50, y: 1289, width: 64, height: 126 }
 );
-// grim -s 1.25 on a rotated 1280x720 output returns a 1600x900 image.
+// grim -s 1 on a rotated 1280x720 output returns the native 1280x720 buffer.
 // Map logical rotated coordinates back into that unrotated capture buffer.
 const rotatedCapture = {
     x: 0, y: 0, logicalWidth: 1024, logicalHeight: 576,
