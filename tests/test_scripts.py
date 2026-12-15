@@ -2228,6 +2228,32 @@ class TestComputerUse(unittest.TestCase):
         )
         self.assertEqual((x, y), (100 + int(round((10 / 0.5 + 40) / 2)), 200 + int(round((10 / 0.5 + 80) / 2))))
 
+    def test_coordinate_transform_rejects_invalid_monitor_scale(self):
+        from ai.computer_use.coords import preview_to_logical
+
+        base = {"scale": 1}
+        for value in (0, -1, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(monitor_scale=value):
+                with self.assertRaisesRegex(ValueError, "monitor scale"):
+                    preview_to_logical(1, 1, dict(base, monitor_scale=value))
+        self.assertEqual(preview_to_logical(1, 1, base), (1, 1))
+
+    def test_capture_rejects_invalid_monitor_scale(self):
+        from unittest.mock import patch
+        from ai.tools.computer_use import _capture
+
+        ctx = _ctx(".", execution_profile={"computerUse": "AlwaysAllow"})
+        for value in (0, -1, float("nan"), float("inf")):
+            with self.subTest(monitor_scale=value):
+                with patch("ai.tools.computer_use._capture_args", return_value={}), patch(
+                    "ai.tools.computer_use._native",
+                    return_value={"path": "/synthetic/image.png", "monitor_scale": value},
+                ), patch("ai.tools.computer_use.cu_shot.prepare_payload") as prepare:
+                    result = _capture(ctx, {})
+                self.assertEqual(result["status"], "error")
+                self.assertIn("monitor scale", result["error"])
+                prepare.assert_not_called()
+
     def test_payload_caps(self):
         from ai.computer_use.screenshot import (
             ABSOLUTE_MAX_BYTES,
@@ -2298,11 +2324,28 @@ class TestComputerUse(unittest.TestCase):
             self.assertAlmostEqual(result["scale_x"], 640 / 4000)
             self.assertAlmostEqual(result["scale_y"], 480 / 3000)
 
+    def test_asymmetric_axis_transform_is_portable(self):
+        from ai.computer_use.coords import preview_to_logical
+
+        meta = {
+            "width": 29, "height": 16,
+            "coordinate_width": 1280, "coordinate_height": 720,
+            "scale": 29 / 1280,
+            "monitor_scale": 1,
+        }
+        self.assertEqual(preview_to_logical(14, 8, meta), (618, 360))
+        old_uniform_y = round(8 / meta["scale"])
+        self.assertEqual(old_uniform_y, 353)
+
     def test_real_asymmetric_resize_coordinate_mapping(self):
+        import shutil
         import struct
         import zlib
         from ai.computer_use.coords import preview_to_logical
         from ai.computer_use.screenshot import prepare_payload
+
+        if not (shutil.which("convert") or shutil.which("magick")):
+            self.skipTest("ImageMagick convert/magick is unavailable")
 
         def chunk(kind, data):
             return struct.pack(">I", len(data)) + kind + data + struct.pack(

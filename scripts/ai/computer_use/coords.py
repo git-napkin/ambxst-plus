@@ -38,7 +38,8 @@ def preview_to_logical(x, y, meta):
     meta = meta or {}
     scale_x = _axis_scale(meta, "x")
     scale_y = _axis_scale(meta, "y")
-    monitor_scale = float(meta.get("monitor_scale") or 1) or 1.0
+    monitor_value = meta.get("monitor_scale")
+    monitor_scale = 1.0 if monitor_value is None else float(monitor_value)
     if not math.isfinite(monitor_scale) or monitor_scale <= 0:
         raise ValueError("monitor scale must be finite and positive")
     origin_x = float(meta.get("origin_x") or 0)

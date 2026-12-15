@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 
@@ -297,6 +298,13 @@ def _capture(ctx, args, raise_window=None):
                 {"address": payload.get("address")}, native.get("focused_window")
             )
         )
+    monitor_value = native.get("monitor_scale")
+    try:
+        monitor_scale = 1.0 if monitor_value is None else float(monitor_value)
+    except (TypeError, ValueError):
+        return _error("screenshot monitor scale must be finite and positive")
+    if not math.isfinite(monitor_scale) or monitor_scale <= 0:
+        return _error("screenshot monitor scale must be finite and positive")
     path = native.get("path")
     if not path:
         return _error("screenshot produced no file")
@@ -316,7 +324,7 @@ def _capture(ctx, args, raise_window=None):
         {
             "origin_x": native.get("origin_x") or 0,
             "origin_y": native.get("origin_y") or 0,
-            "monitor_scale": native.get("monitor_scale") or 1,
+            "monitor_scale": monitor_scale,
             "monitor": native.get("monitor"),
             "crop_x": native.get("crop_x") or 0,
             "crop_y": native.get("crop_y") or 0,
