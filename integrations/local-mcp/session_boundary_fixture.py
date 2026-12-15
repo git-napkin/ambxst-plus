@@ -17,6 +17,15 @@ MAX_PACKET = 4096
 ALLOWED_ACTION = "set_brightness"
 
 
+def _reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate request field")
+        result[key] = value
+    return result
+
+
 @dataclass(frozen=True)
 class ObservedPeer:
     uid: int
@@ -54,7 +63,11 @@ def _peer_credentials(connection):
 def _decode_request(packet):
     if not packet or len(packet) > MAX_PACKET:
         raise ValueError("invalid packet size")
-    request = json.loads(packet)
+    request = json.loads(
+        packet,
+        object_pairs_hook=_reject_duplicate_keys,
+        parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
+    )
     if (not isinstance(request, dict)
             or set(request) != {"version", "action", "value"}
             or type(request.get("version")) is not int

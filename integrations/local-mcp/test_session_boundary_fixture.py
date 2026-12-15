@@ -164,6 +164,7 @@ class LocalSessionBoundaryTests(unittest.TestCase):
     def test_malformed_or_unsupported_request_never_prompts_or_calls_backend(self):
         for request in (
             "{bad",
+            '{"version":1,"action":"set_brightness","value":30,"value":80}',
             json.dumps({"version": 1, "action": "shell", "value": 1}),
             json.dumps({"version": 1, "action": "set_brightness", "value": True}),
             "x" * 4097,
