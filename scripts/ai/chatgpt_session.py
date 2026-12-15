@@ -111,7 +111,7 @@ class Sessions:
         self.store = store
         self.authority = authority
         self.lock_dir = Path(lock_dir)
-        self.lock_dir.mkdir(mode=0o700, exist_ok=True)
+        self.lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = self.lock_dir.lstat()
         if self.lock_dir.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise CredentialError("A private lock directory is required")

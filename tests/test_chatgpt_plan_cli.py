@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ai import chatgpt_plan_cli
+from scripts.ai import chatgpt_plan_cli
 
 
 class FakeStore(dict):

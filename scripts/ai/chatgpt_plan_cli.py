@@ -7,8 +7,8 @@ import time
 import uuid
 from pathlib import Path
 
-from ai.chatgpt_authorization import create_loopback_listener
-from ai.chatgpt_session import Authority, CredentialError, SecretService, Sessions
+from .chatgpt_authorization import create_loopback_listener
+from .chatgpt_session import Authority, CredentialError, SecretService, Sessions
 
 
 def host_id(config_dir):
