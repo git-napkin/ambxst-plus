@@ -42,26 +42,38 @@ def run(*argv, cancel_check=None):
                                    stderr=subprocess.DEVNULL, preexec_fn=limit_output,
                                    start_new_session=True)
         deadline = time.monotonic() + 4
-        while process.poll() is None:
+        cancelled = False
+        timed_out = False
+        while True:
             if cancel_check and cancel_check():
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    process.wait(timeout=0.1)
-                except (ProcessLookupError, subprocess.TimeoutExpired):
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
-                raise InterruptedError("capture request was revoked")
+                cancelled = True
+                break
             if time.monotonic() >= deadline:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
-                raise subprocess.TimeoutExpired(argv, 4)
+                timed_out = True
+                break
+            # WNOWAIT observes completion without releasing the leader PID/PGID.
+            # Keep it reserved until the entire owned helper group is gone.
+            status = os.waitid(os.P_PID, process.pid,
+                               os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            if status is not None and status.si_pid == process.pid:
+                if cancel_check and cancel_check():
+                    cancelled = True
+                break
             time.sleep(0.02)
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        time.sleep(0.1)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        if cancelled:
+            raise InterruptedError("capture request was revoked")
+        if timed_out:
+            raise subprocess.TimeoutExpired(argv, 4)
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, argv)
         require(output.tell() < LIMIT)

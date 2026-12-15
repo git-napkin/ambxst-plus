@@ -1,7 +1,9 @@
 import io
 from contextlib import redirect_stderr
 import json
+import os
 import socket
+import signal
 import tempfile
 import threading
 import time
@@ -38,6 +40,89 @@ class Protocol(unittest.TestCase):
             server.run(sys.executable, "-c", "import time; time.sleep(10)",
                        cancel_check=lambda: time.monotonic() - started > 0.1)
         self.assertLess(time.monotonic() - started, 2)
+
+    def test_helper_group_escalates_after_leader_exits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            child_pid_path = Path(temp) / "child.pid"
+            child_ready_path = Path(temp) / "child.ready"
+            child_armed_path = Path(temp) / "child.armed"
+            child_code = """
+import os, signal, sys, time
+parent, ready, armed = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+open(armed, "w", encoding="ascii").write("armed")
+while True:
+    try:
+        state = open(f"/proc/{parent}/stat", encoding="ascii").read().split(") ", 1)[1][0]
+    except FileNotFoundError:
+        break
+    if state == "Z":
+        break
+    time.sleep(.002)
+open(ready, "w", encoding="ascii").write("ready")
+while True:
+    time.sleep(1)
+"""
+            parent_code = """
+import os, subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", sys.argv[4], str(os.getpid()), sys.argv[2], sys.argv[3]])
+while not os.path.exists(sys.argv[3]):
+    import time
+    time.sleep(.002)
+open(sys.argv[1], "w", encoding="ascii").write(f"{os.getpid()} {child.pid}")
+"""
+            child_pid = None
+
+            def leader_has_exited():
+                if not child_pid_path.exists():
+                    return False
+                parent_pid, _child_pid = map(int, child_pid_path.read_text().split())
+                try:
+                    state = Path(f"/proc/{parent_pid}/stat").read_text().rsplit(") ", 1)[1][0]
+                except FileNotFoundError:
+                    return True
+                return state == "Z"
+
+            try:
+                with self.assertRaises(InterruptedError):
+                    server.run(sys.executable, "-c", parent_code, str(child_pid_path),
+                               str(child_ready_path), str(child_armed_path), child_code,
+                               cancel_check=leader_has_exited)
+                _parent_pid, child_pid = map(int, child_pid_path.read_text().split())
+                self.assertTrue(child_armed_path.exists())
+                self.assertEqual(child_ready_path.read_text(), "ready")
+                deadline = time.monotonic() + 1
+                while time.monotonic() < deadline:
+                    try:
+                        stat_line = Path(f"/proc/{child_pid}/stat").read_text()
+                        state = stat_line.rsplit(") ", 1)[1][0]
+                    except FileNotFoundError:
+                        break
+                    if state in "ZX":
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(
+                    not Path(f"/proc/{child_pid}/stat").exists()
+                    or Path(f"/proc/{child_pid}/stat").read_text().rsplit(") ", 1)[1][0] in "ZX",
+                    "TERM-ignoring helper descendant remained live",
+                )
+            finally:
+                if child_pid is None and child_pid_path.exists():
+                    try:
+                        _parent_pid, child_pid = map(int, child_pid_path.read_text().split())
+                    except (OSError, ValueError):
+                        child_pid = None
+                if child_pid and Path(f"/proc/{child_pid}/stat").exists():
+                    try:
+                        state = Path(f"/proc/{child_pid}/stat").read_text().rsplit(") ", 1)[1][0]
+                        if state not in "ZX":
+                            pidfd = os.pidfd_open(child_pid)
+                            try:
+                                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                            finally:
+                                os.close(pidfd)
+                    except ProcessLookupError:
+                        pass
 
     def test_default(self):
         result = exchange(server.Server(), [{"id": 2, "method": "tools/list"},
