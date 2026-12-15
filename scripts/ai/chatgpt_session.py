@@ -133,7 +133,11 @@ class Sessions:
                                 options={"require": ["iss", "aud", "exp", "iat", "sub"]})
             if nonce is not None and not secrets.compare_digest(claims.get("nonce", ""), nonce):
                 raise CredentialError("Identity nonce mismatch")
-            if claims.get("azp", client) != client or not claims["sub"]:
+            audiences = claims.get("aud")
+            authorized_party = claims.get("azp")
+            if ((isinstance(audiences, list) and len(audiences) > 1 and authorized_party != client)
+                    or (authorized_party is not None and authorized_party != client)
+                    or not claims["sub"]):
                 raise CredentialError("Unexpected authorized identity")
             return client, claims["sub"]
         except (jwt.PyJWTError, TypeError) as exc:

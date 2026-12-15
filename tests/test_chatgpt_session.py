@@ -59,6 +59,20 @@ class SessionTests(unittest.TestCase):
                 self.authority.claims[claim] = old
         self.assertFalse(self.store)
 
+    def test_multiple_audiences_require_matching_authorized_party(self):
+        self.authority.claims["aud"] = ["client", "another-resource"]
+        with self.assertRaises(CredentialError):
+            self.sessions.complete(self.a, self.callback)
+        self.assertFalse(self.store)
+
+        self.authority.claims["azp"] = "client"
+        identity = self.sessions.complete(self.a, self.callback)
+        self.assertEqual(identity, ("client", "subject"))
+
+        self.authority.claims["azp"] = "another-client"
+        with self.assertRaises(CredentialError):
+            self.sessions.complete(self.a, self.callback)
+
     def test_scope_denied(self):
         self.authority.reply["scope"] = "openid"
         with self.assertRaises(CredentialError):

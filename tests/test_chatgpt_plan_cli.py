@@ -21,12 +21,18 @@ class FakeServer:
         self.callback_received = type("Event", (), {"is_set": lambda _: True})()
         self.callback_target = "/auth/callback?fake"
         self.timeout = None
+        self.closed = False
+        self.clock = None
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_args):
+        self.closed = True
         return False
+
+    def handle_request(self):
+        self.clock[0] += self.timeout
 
 
 class CliTests(unittest.TestCase):
@@ -58,6 +64,28 @@ class CliTests(unittest.TestCase):
         rows = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(rows[0]["state"], "waiting_for_authorization")
         self.assertEqual(rows[1]["state"], "connected")
+
+    def test_signin_has_overall_deadline_and_closes_listener(self):
+        output = io.StringIO()
+        clock = [0.0]
+        servers = []
+
+        def listener_factory(*args):
+            server = FakeServer(*args)
+            server.callback_received = type("Event", (), {"is_set": lambda _: False})()
+            server.clock = clock
+            servers.append(server)
+            return server
+
+        with tempfile.TemporaryDirectory() as directory:
+            code = chatgpt_plan_cli.run(["signin"], store_factory=FakeStore,
+                authority_factory=object, listener_factory=listener_factory,
+                output=output, config_dir=directory, monotonic=lambda: clock[0],
+                signin_timeout=2)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output.getvalue().splitlines()[-1])["error"],
+                         "Sign-in timed out")
+        self.assertTrue(servers[0].closed)
 
     def test_signout_reports_remote_revocation(self):
         store = FakeStore({("client", "subject"): {"refresh_token": "fake"}})

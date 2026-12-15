@@ -1,6 +1,7 @@
 """Backend CLI for local Sign in with ChatGPT account sessions."""
 import argparse
 import json
+import time
 import os
 import sys
 import time
@@ -38,7 +39,8 @@ def status(sessions, identity=None):
 
 
 def run(argv=None, *, store_factory=SecretService, authority_factory=Authority,
-        listener_factory=create_loopback_listener, output=None, config_dir=None):
+        listener_factory=create_loopback_listener, output=None, config_dir=None,
+        monotonic=time.monotonic, signin_timeout=300):
     output = output or sys.stdout
     config_dir = Path(config_dir or os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
     config_dir = config_dir / "ambxst-plus"
@@ -60,11 +62,15 @@ def run(argv=None, *, store_factory=SecretService, authority_factory=Authority,
         elif args.command == "signin":
             server = listener_factory(host_id(config_dir))
             with server:
+                deadline = monotonic() + signin_timeout
                 print(json.dumps({"state": "waiting_for_authorization",
                                   "authorization_url": server.attempt.browser_url(),
                                   "redirect_uri": server.attempt.redirect_uri}), file=output, flush=True)
-                server.timeout = 1
                 while not server.callback_received.is_set():
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise CredentialError("Sign-in timed out")
+                    server.timeout = min(1, remaining)
                     server.handle_request()
                 identity = sessions.complete(server.attempt, server.callback_target)
             result = {"state": "connected", "client_id": identity[0], "subject": identity[1],
