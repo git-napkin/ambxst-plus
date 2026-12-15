@@ -428,13 +428,12 @@ class Agent:
         if provider == "chatgpt_plan":
             from pathlib import Path
             from ai.chatgpt_session import Authority, CredentialError, SecretService, Sessions
-            client_id = self.model.get("client_id") or ""
-            subject = self.model.get("subject") or ""
-            if not client_id or not subject:
+            from ai.providers.chatgpt_plan import get_plan_access_token
+            if not self.model.get("client_id") or not self.model.get("subject"):
                 raise CredentialError("Select a signed-in ChatGPT plan model.")
             config_home = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
             sessions = Sessions(SecretService(), Authority(), config_home / "ambxst-plus" / "locks")
-            return sessions.access((client_id, subject))
+            return get_plan_access_token(self.model, sessions)
         return self.ctx.get_key(key_id)
 
     def _ensure_system(self):

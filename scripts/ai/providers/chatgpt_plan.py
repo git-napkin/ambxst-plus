@@ -9,6 +9,20 @@ MODELS_URL = "https://api.openai.com/v1/models"
 RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 
+def normalize_plan_model(item, client_id, subject):
+    """Preserve account binding and conservative capabilities on picker entries."""
+    return {
+        "model": item["slug"],
+        "name": item["display_name"],
+        "provider": "chatgpt_plan",
+        "visibility": item.get("visibility", ""),
+        "client_id": client_id,
+        "subject": subject,
+        "accepts_images": False,
+        "requires_key": False,
+    }
+
+
 def list_account_models(access_token, client_id, subject, transport=None):
     request = Request(MODELS_URL, headers={"Authorization": "Bearer " + access_token})
     response = (transport or urlopen)(request, timeout=30)
@@ -17,12 +31,17 @@ def list_account_models(access_token, client_id, subject, transport=None):
     finally:
         response.close()
     items = data.get("models", [])
-    return [{"model": item["slug"], "name": item["display_name"],
-             "provider": "chatgpt_plan", "visibility": item.get("visibility", ""),
-             "client_id": client_id, "subject": subject, "accepts_images": False,
-             "requires_key": False}
+    return [normalize_plan_model(item, client_id, subject)
             for item in items if item.get("visibility") == "list"
             and item.get("slug") and item.get("display_name")]
+
+
+def get_plan_access_token(model, sessions):
+    client_id = (model or {}).get("client_id") or ""
+    subject = (model or {}).get("subject") or ""
+    if not client_id or not subject:
+        raise ValueError("Select a signed-in ChatGPT plan model.")
+    return sessions.access((client_id, subject))
 
 
 class ChatGPTPlanProvider(Provider):

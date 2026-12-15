@@ -111,3 +111,65 @@ class ProviderTests(unittest.TestCase):
         agent.ctx = KeySpy()
         with self.assertRaisesRegex(Exception, "signed-in ChatGPT plan model"):
             agent._api_key()
+
+    def test_normalized_duplicate_slug_retains_account_binding_to_transport(self):
+        responses = [
+            {"slug": "shared", "display_name": "Shared", "visibility": "list"}
+        ]
+
+        class Reply:
+            def read(self):
+                return json.dumps({"models": responses}).encode()
+
+            def close(self):
+                pass
+
+        def catalog_transport(_request, timeout):
+            return Reply()
+
+        first = list_account_models("catalog-token-a", "client-a", "subject-a",
+                                    catalog_transport)[0]
+        second = list_account_models("catalog-token-b", "client-b", "subject-b",
+                                     catalog_transport)[0]
+        self.assertEqual(first["model"], "shared")
+        self.assertEqual(second["model"], "shared")
+        self.assertFalse(first["accepts_images"])
+        self.assertFalse(first["requires_key"])
+        self.assertNotEqual(
+            (first["client_id"], first["subject"]),
+            (second["client_id"], second["subject"]),
+        )
+
+        class AccountSessions:
+            def access(self, identity):
+                return {"client-a": "oauth-a", "client-b": "oauth-b"}[identity[0]]
+
+        from scripts.ai.providers.chatgpt_plan import get_plan_access_token
+        selected_token = get_plan_access_token(second, AccountSessions())
+        stream = FakeStream([
+            b"event: response.completed\n",
+            b"data: {\"type\":\"response.completed\"}\n",
+            b"\n",
+        ])
+        captured = {}
+
+        def inference_transport(url, headers, body):
+            captured.update(headers=headers, body=body)
+            return stream
+
+        events = list(ChatGPTPlanProvider(inference_transport).stream_chat(
+            [{"role": "user", "content": "Account B"}], [], None, None, second, selected_token))
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer oauth-b")
+        self.assertEqual(captured["body"]["model"], "shared")
+        self.assertEqual(events, [])
+
+    def test_qml_model_normalization_and_deduplication_preserve_account_identity(self):
+        from pathlib import Path
+        source = Path("modules/services/Ai.qml").read_text()
+        self.assertIn('client_id: item.client_id || ""', source)
+        self.assertIn('subject: item.subject || ""', source)
+        self.assertIn('accepts_images: item.accepts_images !== false', source)
+        self.assertIn('model.client_id || "", model.subject || ""', source)
+        self.assertIn('String(a.client_id || "") === String(b.client_id || "")', source)
+        self.assertIn('String(a.subject || "") === String(b.subject || "")', source)
+        self.assertIn('if (root.isSameModel(updated[j], m))', source)
