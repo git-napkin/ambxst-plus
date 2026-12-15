@@ -8,7 +8,7 @@ import urllib.request
 
 from .providers.base import models_url, normalize_openai_base
 from .providers.openai import DEFAULT_ENDPOINTS
-from .models import gemini_catalog_keep, input_modalities_of
+from .models import input_modalities_of
 
 OPENAI_COMPAT = {
     "openai": None,  # list everything from /v1/models
@@ -119,9 +119,6 @@ def _openai_style(provider, url, key, allow_prefixes=None, key_id=None, name_fn=
 PROVIDER_ENDPOINTS = {
     "openai": DEFAULT_ENDPOINTS.get("openai") or "https://api.openai.com",
     "openrouter": DEFAULT_ENDPOINTS.get("openrouter") or "https://openrouter.ai/api/v1",
-    "anthropic": "https://api.anthropic.com",
-    "gemini": "https://generativelanguage.googleapis.com/v1beta",
-    "ollama": "http://127.0.0.1:11434",
 }
 
 
@@ -161,7 +158,7 @@ def _append_manuals(models, provider, items, endpoint, custom_name=""):
             "provider": provider,
             "endpoint": endpoint,
             "description": display,
-            "requires_key": provider != "ollama",
+            "requires_key": True,
             "key_id": provider,
         }
         out.append(_attach_modalities(entry, item))
@@ -200,36 +197,6 @@ def list_models(ctx, custom_endpoint="", custom_models=None, custom_name="", ign
     jobs = []
     ignore_catalog = ignore_catalog if ignore_catalog is not None else getattr(ctx, "ignore_catalog", None) or {}
     manual_models = manual_models if manual_models is not None else getattr(ctx, "manual_models", None) or {}
-    if not _catalog_ignored(ignore_catalog, "gemini"):
-        gemini_entries = _key_entries(ctx, "gemini")
-        for i, entry in enumerate(gemini_entries):
-            gemini = entry.get("api_key") or ""
-            if not gemini:
-                continue
-
-            def _gemini(entry=entry, i=i, total=len(gemini_entries), gemini=gemini):
-                data = _get("https://generativelanguage.googleapis.com/v1beta/models?key=%s" % gemini)
-                out = []
-                for item in data.get("models") or []:
-                    mid = (item.get("name") or "").replace("models/", "")
-                    if not gemini_catalog_keep(mid):
-                        continue
-                    if "gemini" in mid or "flash" in mid or "pro" in mid:
-                        display = item.get("displayName") or mid
-                        out.append(
-                            {
-                                "name": _named(display, entry, i, total),
-                                "model": mid,
-                                "provider": "gemini",
-                                "endpoint": PROVIDER_ENDPOINTS["gemini"],
-                                "description": item.get("description") or "Google Gemini",
-                                "requires_key": True,
-                                "key_id": _key_id("gemini", entry),
-                            }
-                        )
-                return out
-
-            jobs.append(_gemini)
     for provider, prefixes in OPENAI_COMPAT.items():
         if _catalog_ignored(ignore_catalog, provider):
             continue
@@ -254,56 +221,6 @@ def list_models(ctx, custom_endpoint="", custom_models=None, custom_name="", ign
                     endpoint=normalize_openai_base(base),
                 )
             )
-    if not _catalog_ignored(ignore_catalog, "anthropic"):
-        anthropic_entries = _key_entries(ctx, "anthropic")
-        for i, entry in enumerate(anthropic_entries):
-            anthropic = entry.get("api_key") or ""
-            if not anthropic:
-                continue
-
-            def _anthropic(entry=entry, i=i, total=len(anthropic_entries), anthropic=anthropic):
-                data = _get(
-                    "https://api.anthropic.com/v1/models",
-                    {"x-api-key": anthropic, "anthropic-version": "2023-06-01"},
-                )
-                out = []
-                for item in data.get("data") or []:
-                    mid = item.get("id") or ""
-                    display = _display_name(item, mid)
-                    out.append(
-                        {
-                            "name": _named(display, entry, i, total),
-                            "model": mid,
-                            "provider": "anthropic",
-                            "endpoint": PROVIDER_ENDPOINTS["anthropic"],
-                            "description": item.get("description") or "Anthropic",
-                            "requires_key": True,
-                            "key_id": _key_id("anthropic", entry),
-                        }
-                    )
-                return out
-
-            jobs.append(_anthropic)
-    if not _catalog_ignored(ignore_catalog, "ollama") and _key_entries(ctx, "ollama"):
-        def _ollama():
-            data = _get("http://127.0.0.1:11434/api/tags")
-            out = []
-            for item in data.get("models") or []:
-                mid = item.get("name") or ""
-                out.append(
-                    {
-                        "name": _display_name(item, mid),
-                        "model": mid,
-                        "provider": "ollama",
-                        "endpoint": PROVIDER_ENDPOINTS["ollama"],
-                        "description": "Ollama",
-                        "requires_key": False,
-                        "key_id": "ollama",
-                    }
-                )
-            return out
-
-        jobs.append(_ollama)
     custom_entries = _key_entries(ctx, "custom")
     custom_base = normalize_openai_base(custom_endpoint, default="")
     custom_models_url = models_url(custom_base) if custom_base else ""

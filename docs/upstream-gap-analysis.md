@@ -1,5 +1,7 @@
 # Upstream gap analysis: Axenide/Ambxst vs git-napkin/ambxst-plus
 
+> Historical audit. The direct Anthropic, Gemini, and Ollama integrations and the optional Jev service described below have since been retired. Chat and computer-use selections from older versions require a one-time selection in the model picker. OpenAI-compatible endpoints remain available.
+
 Comparison of **Axenide/Ambxst** 1.3.5 against this fork, plus a record of
 what was actually ported. Ports are limited to features that fit Ambxst[+]
 (`cli.sh` + Python computer-use, **Hyprland only**). Go daemon, mods, presets,

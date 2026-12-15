@@ -1289,6 +1289,7 @@ Singleton {
         adapter: JsonAdapter {
             property list<var> extraModels: []
             property string defaultModel: ""
+            property string computerUseRoute: ""
             property string computerUseModel: ""
             property string customEndpoint: ""
             property string customCurlTemplate: ""
@@ -1298,18 +1299,12 @@ Singleton {
             property string manualModelsJson: "{}"
             property JsonObject defaultModels: JsonObject {
                 property string openai: ""
-                property string anthropic: ""
-                property string gemini: ""
                 property string openrouter: ""
-                property string ollama: ""
                 property string custom: ""
             }
             property JsonObject ignoreModelCatalog: JsonObject {
                 property bool openai: false
-                property bool anthropic: false
-                property bool gemini: false
                 property bool openrouter: false
-                property bool ollama: false
                 property bool custom: false
             }
             property string workspace: ""
@@ -1337,12 +1332,6 @@ Singleton {
                 property list<var> commandDenylist: ["bash(\\s.*)?", "fish(\\s.*)?", "pwsh(\\s.*)?", "sh(\\s.*)?", "zsh(\\s.*)?", "curl(\\s.*)?", "eval(\\s.*)?", "exec(\\s.*)?", "source(\\s.*)?", "wget(\\s.*)?", "dig(\\s.*)?", "nslookup(\\s.*)?", "host(\\s.*)?", "ssh(\\s.*)?", "scp(\\s.*)?", "rsync(\\s.*)?", "telnet(\\s.*)?", "rm(\\s.*)?"]
                 property list<var> directoryAllowlist: []
                 property bool webSearchEnabled: true
-            }
-            property JsonObject jev: JsonObject {
-                property string mode: "off"
-                property int timeoutMs: 1500
-                property double confidenceThreshold: 0.75
-                property int maxRetries: 1
             }
         }
     }
@@ -3501,12 +3490,6 @@ Singleton {
             var current = JSON.parse(raw);
             var state = { changed: false };
             var validated = ConfigValidator.validate(current, defaults, undefined, state);
-            if (name === "ai" && ConfigValidator.remapAiConfig) {
-                var before = JSON.stringify(validated);
-                validated = ConfigValidator.remapAiConfig(validated);
-                if (JSON.stringify(validated) !== before)
-                    state.changed = true;
-            }
 
             if (state.changed) {
                 console.log("Merging and updating " + name + ".json...");
@@ -3732,10 +3715,7 @@ Singleton {
         const obj = root.ai ? root.ai.ignoreModelCatalog : null;
         return {
             openai: !!(obj && obj.openai),
-            anthropic: !!(obj && obj.anthropic),
-            gemini: !!(obj && obj.gemini),
             openrouter: !!(obj && obj.openrouter),
-            ollama: !!(obj && obj.ollama),
             custom: !!(obj && obj.custom)
         };
     }
@@ -3754,17 +3734,8 @@ Singleton {
         case "openai":
             obj.openai = on;
             break;
-        case "anthropic":
-            obj.anthropic = on;
-            break;
-        case "gemini":
-            obj.gemini = on;
-            break;
         case "openrouter":
             obj.openrouter = on;
-            break;
-        case "ollama":
-            obj.ollama = on;
             break;
         case "custom":
             obj.custom = on;
@@ -3802,10 +3773,6 @@ Singleton {
         root.saveAi();
     }
 
-    function remapDeadAiModel(id) {
-        return ConfigValidator.remapDeadModelId ? ConfigValidator.remapDeadModelId(id) : String(id || "");
-    }
-
     function setAiProviderDefault(provider, mid) {
         const defaults = root.ai ? root.ai.defaultModels : null;
         const id = String(mid || "");
@@ -3814,17 +3781,8 @@ Singleton {
             case "openai":
                 defaults.openai = id;
                 break;
-            case "anthropic":
-                defaults.anthropic = id;
-                break;
-            case "gemini":
-                defaults.gemini = id;
-                break;
             case "openrouter":
                 defaults.openrouter = id;
-                break;
-            case "ollama":
-                defaults.ollama = id;
                 break;
             case "custom":
                 defaults.custom = id;

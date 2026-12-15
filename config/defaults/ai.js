@@ -2,6 +2,7 @@
 
 var data = {
     "defaultModel": "",
+    "computerUseRoute": "",
     "computerUseModel": "",
     "customEndpoint": "",
     "customCurlTemplate": "",
@@ -12,18 +13,12 @@ var data = {
     "extraModels": [],
     "defaultModels": {
         "openai": "",
-        "anthropic": "",
-        "gemini": "",
         "openrouter": "",
-        "ollama": "",
         "custom": ""
     },
     "ignoreModelCatalog": {
         "openai": false,
-        "anthropic": false,
-        "gemini": false,
         "openrouter": false,
-        "ollama": false,
         "custom": false
     },
     "workspace": "",
@@ -101,11 +96,5 @@ var data = {
         ],
         "directoryAllowlist": [],
         "webSearchEnabled": true
-    },
-    "jev": {
-        "mode": "off",
-        "timeoutMs": 1500,
-        "confidenceThreshold": 0.75,
-        "maxRetries": 1
     }
 }

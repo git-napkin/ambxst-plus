@@ -1,37 +1,9 @@
-"""Spotlight model IDs, dead-ID remap, and vision capability."""
+"""Spotlight model IDs and vision capability."""
 
 from __future__ import annotations
 
-# No Spotlight / computer-use pin. Fresh installs and dead-ID remaps leave
-# the selection empty so restore uses lastAiModel, then the first configured
-# catalog model. Computer use uses Config.ai.computerUseModel when set,
-# otherwise the current Spotlight/chat model — never a hardcoded CU pin.
 DEFAULT_MODEL_ID = ""
 DEFAULT_PROVIDER = ""
-
-DEAD_GEMINI_MODELS = {
-    "gemini-2.0-flash": "",
-    "gemini-2.0-flash-001": "",
-    "gemini-2.0-flash-lite": "",
-    "gemini-2.0-flash-lite-001": "",
-}
-
-# Live Gemini catalog noise: not usable as Spotlight chat+tools+vision defaults.
-GEMINI_CATALOG_SKIP_SUBSTR = (
-    "tts",
-    "live",
-    "computer-use",
-    "imagen",
-    "embed",
-    "transcribe",
-    "veo",
-    "lyria",
-    "robotics",
-    "native-audio",
-    "-image",
-    "image-generation",
-    "omni",
-)
 
 # Known text-only / non-chat IDs. Unknown models fail *open* for CU grant.
 _VISION_DENY_SUBSTR = (
@@ -72,27 +44,6 @@ _VISION_DENY_IDS = {
 
 _IMAGE_MODALITY_TOKENS = frozenset({"image", "images", "vision", "visual"})
 _ROUTER_SLUGS = frozenset({"auto"})
-
-
-def remap_dead_model_id(model_id):
-    text = str(model_id or "").strip()
-    if text in DEAD_GEMINI_MODELS:
-        return DEAD_GEMINI_MODELS[text]
-    return text
-
-
-def gemini_catalog_keep(model_id):
-    """True for Gemini chat/vision IDs that belong in the Spotlight picker."""
-    mid = str(model_id or "").strip()
-    if not mid:
-        return False
-    low = mid.lower().replace("models/", "")
-    if low in DEAD_GEMINI_MODELS or low.startswith("gemini-2.0"):
-        return False
-    for needle in GEMINI_CATALOG_SKIP_SUBSTR:
-        if needle in low:
-            return False
-    return "gemini" in low or "flash" in low or "pro" in low
 
 
 def model_id_of(spec):

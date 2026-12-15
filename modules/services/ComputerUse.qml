@@ -1,6 +1,7 @@
 pragma Singleton
 
 import QtQuick
+import "MonitorGeometry.js" as MonitorGeometry
 import Quickshell
 import Quickshell.Io
 import qs.modules.globals
@@ -88,13 +89,13 @@ Singleton {
         const screens = Quickshell.screens;
         for (let i = 0; i < screens.length; i++) {
             const s = screens[i];
+            const monitor = AxctlService.monitorFor(s);
             out.push({
-                name: s.name,
-                origin_x: s.x,
-                origin_y: s.y,
+                ...MonitorGeometry.monitorDescriptor(monitor, s),
+                origin_x: monitor?.x ?? s.x,
+                origin_y: monitor?.y ?? s.y,
                 width: s.width,
-                height: s.height,
-                scale: s.scale || 1
+                height: s.height
             });
         }
         return out;
@@ -548,7 +549,9 @@ Singleton {
             Quickshell.execDetached(["rm", "-f", path]);
             return;
         }
-        Quickshell.execDetached(["sh", "-c", "umask 077; printf %s " + root.shellQuote(root._disabledMice.join("\n") + "\n") + " > " + root.shellQuote(path)]);
+        Quickshell.execDetached(["sh", "-c", "umask 077; printf %s " + root.shellQuote(root._disabledMice.join("
+") + "
+") + " > " + root.shellQuote(path)]);
     }
 
     function shellQuote(value) {
@@ -801,7 +804,7 @@ Singleton {
                 }
             }
         }
-        if (!mon && !fullScreen) {
+        if (!mon) {
             cb({ error: "no monitor available for screenshot" });
             return;
         }
@@ -809,32 +812,23 @@ Singleton {
             includeCursor: args.include_cursor !== false && args.include_cursor !== "false",
             fullScreen: fullScreen,
             monitor: fullScreen ? "" : (mon ? mon.name : ""),
-            origin_x: fullScreen ? 0 : (mon ? mon.origin_x : 0),
-            origin_y: fullScreen ? 0 : (mon ? mon.origin_y : 0),
-            monitor_scale: mon ? (mon.scale || 1) : 1,
+            origin_x: fullScreen ? Math.min(...screens.map(s => s.origin_x)) : mon.origin_x,
+            origin_y: fullScreen ? Math.min(...screens.map(s => s.origin_y)) : mon.origin_y,
+            monitor_scale: fullScreen ? 1 : mon.scale,
+            capture_width: fullScreen ? 0 : mon.captureWidth,
+            capture_height: fullScreen ? 0 : mon.captureHeight,
             window_title: win ? (win.title || "") : ""
         };
         if (win && !fullScreen) {
-            const scale = mon.scale || 1;
             const at = win.at || [0, 0];
             const size = win.size || [0, 0];
-            let cropX = Math.round((at[0] - mon.origin_x) * scale);
-            let cropY = Math.round((at[1] - mon.origin_y) * scale);
-            let cropW = Math.round(size[0] * scale);
-            let cropH = Math.round(size[1] * scale);
-            const physW = Math.round(mon.width * scale);
-            const physH = Math.round(mon.height * scale);
-            const off = cropX + cropW <= 0 || cropY + cropH <= 0 || cropX >= physW || cropY >= physH;
-            opts.window_off_screen = off;
-            if (!off) {
-                cropX = Math.max(0, cropX);
-                cropY = Math.max(0, cropY);
-                cropW = Math.min(cropW, physW - cropX);
-                cropH = Math.min(cropH, physH - cropY);
-                opts.cropX = cropX;
-                opts.cropY = cropY;
-                opts.cropW = cropW;
-                opts.cropH = cropH;
+            const crop = MonitorGeometry.cropRect(at[0], at[1], size[0], size[1], mon, mon.origin_x, mon.origin_y);
+            opts.window_off_screen = !crop;
+            if (crop) {
+                opts.cropX = crop.x;
+                opts.cropY = crop.y;
+                opts.cropW = crop.width;
+                opts.cropH = crop.height;
                 opts.cropped_to_window = true;
             }
         }
@@ -856,7 +850,7 @@ Singleton {
         const fmon = AxctlService.focusedMonitor;
         const parts = [];
         if (win) {
-            const mon = monitors.find(m => m.id === win.monitor);
+            const mon = monitors.find(m => String(m.id ?? "") === String(win.monitor ?? ""));
             if (mon && fmon && String(mon.id) !== String(fmon.id))
                 parts.push("dispatch focusmonitor " + mon.id);
             const wsName = win.workspace && win.workspace.name ? String(win.workspace.name) : "";
@@ -1077,7 +1071,8 @@ Singleton {
         onExited: () => {
             Qt.callLater(() => {
                 const text = (recoverProc.stdout && recoverProc.stdout.text) || "";
-                const names = text.split("\n");
+                const names = text.split("
+");
                 for (let i = 0; i < names.length; i++) {
                     const name = String(names[i] || "").trim();
                     if (name)
@@ -1247,7 +1242,9 @@ Singleton {
     Process {
         id: focusVerifyProc
         running: false
-        command: ["sh", "-c", "hyprctl -j activewindow; printf '\\n__AX_SPLIT__\\n'; hyprctl -j monitors"]
+        command: ["sh", "-c", "hyprctl -j activewindow; printf '\
+__AX_SPLIT__\
+'; hyprctl -j monitors"]
         stdout: StdioCollector {}
         onExited: () => {
             Qt.callLater(() => {
