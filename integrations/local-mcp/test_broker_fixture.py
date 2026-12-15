@@ -191,6 +191,27 @@ class BrokerFixtureTests(unittest.TestCase):
         self.assertEqual(result, {"ok": False})
         self.assertEqual(self.backend.values, [])
 
+    def test_changed_expiry_during_approval_does_not_extend_visible_consent(self):
+        self.context["expires_at"] = 20.0
+
+        def extend_expiry(_request):
+            self.now = 30.0
+            self.context["expires_at"] = 100.0
+            return True
+
+        result, _response = self.run_channel(self.request(), approve=extend_expiry)
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
+    def test_changed_scope_during_approval_invalidates_consent(self):
+        def expand_scope(_request):
+            self.context["scope"] = frozenset({"set_brightness", "query"})
+            return True
+
+        result, _response = self.run_channel(self.request(), approve=expand_scope)
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
     def test_unexpected_os_peer_is_rejected(self):
         result, _response = self.run_channel(
             self.request(), expected_pid=os.getpid() + 1

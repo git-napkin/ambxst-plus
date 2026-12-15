@@ -21,11 +21,13 @@ class FakeBackend:
 
 class LocalSessionBoundaryTests(unittest.TestCase):
     def setUp(self):
+        self.now = 10.0
         self.backend = FakeBackend()
         self.context = {
             "session_id": "app-session-test",
             "target": "DP-test",
             "target_revision": 3,
+            "scope": frozenset({"set_brightness"}),
             "generation": 5,
             "expires_at": 100.0,
         }
@@ -63,7 +65,7 @@ class LocalSessionBoundaryTests(unittest.TestCase):
                     lambda: dict(self.context),
                     lambda prompt: self.approvals.append(prompt) or approve(prompt),
                     self.backend,
-                    clock=lambda: 10.0,
+                    clock=lambda: self.now,
                 )
                 output, error = child.communicate(timeout=3)
                 if tolerate_protocol_reset:
@@ -118,6 +120,33 @@ class LocalSessionBoundaryTests(unittest.TestCase):
 
         result, client_result, _child_pid = self._local_child_request(
             self._request(), approve=change_target
+        )
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(client_result, {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
+    def test_expiry_change_cannot_extend_the_deadline_shown_for_approval(self):
+        self.context["expires_at"] = 20.0
+
+        def extend_expiry(_prompt):
+            self.now = 30.0
+            self.context["expires_at"] = 100.0
+            return True
+
+        result, client_result, _child_pid = self._local_child_request(
+            self._request(), approve=extend_expiry
+        )
+        self.assertEqual(result, {"ok": False})
+        self.assertEqual(client_result, {"ok": False})
+        self.assertEqual(self.backend.values, [])
+
+    def test_scope_change_during_approval_invalidates_the_request(self):
+        def expand_scope(_prompt):
+            self.context["scope"] = frozenset({"set_brightness", "query"})
+            return True
+
+        result, client_result, _child_pid = self._local_child_request(
+            self._request(), approve=expand_scope
         )
         self.assertEqual(result, {"ok": False})
         self.assertEqual(client_result, {"ok": False})

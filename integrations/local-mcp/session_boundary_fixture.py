@@ -34,6 +34,7 @@ class ConsentPrompt:
     target: str
     target_revision: int
     action: str
+    scope: frozenset
     value: int
     expires_at: float
 
@@ -100,7 +101,14 @@ def serve_one(connection, app_context, approve, backend, clock=time.monotonic):
             raise PermissionError("peer closed or sent more than one request")
 
         context = app_context()
-        if clock() >= context["expires_at"]:
+        if not isinstance(context["scope"], (set, frozenset)):
+            raise PermissionError("invalid app consent scope")
+        consent_scope = frozenset(context["scope"])
+        if (request["action"] not in consent_scope
+                or not consent_scope
+                or any(not isinstance(action, str) or not action for action in consent_scope)
+                or type(context["expires_at"]) not in (int, float)
+                or clock() >= context["expires_at"]):
             raise PermissionError("app session expired")
         backend_generation = backend.generation
         prompt = ConsentPrompt(
@@ -109,6 +117,7 @@ def serve_one(connection, app_context, approve, backend, clock=time.monotonic):
             target=context["target"],
             target_revision=context["target_revision"],
             action=request["action"],
+            scope=frozenset({request["action"]}),
             value=request["value"],
             expires_at=context["expires_at"],
         )
@@ -116,11 +125,16 @@ def serve_one(connection, app_context, approve, backend, clock=time.monotonic):
             raise PermissionError("operator denied request")
 
         fresh = app_context()
+        fresh_scope = fresh.get("scope")
         if (fresh["session_id"] != context["session_id"]
                 or fresh["target"] != context["target"]
                 or type(fresh["target_revision"]) is not int
                 or fresh["target_revision"] != context["target_revision"]
                 or fresh["generation"] != context["generation"]
+                or not isinstance(fresh_scope, (set, frozenset))
+                or frozenset(fresh_scope) != consent_scope
+                or request["action"] not in fresh_scope
+                or fresh["expires_at"] != context["expires_at"]
                 or clock() >= fresh["expires_at"]):
             raise PermissionError("app session or target changed")
         if backend.generation != backend_generation:

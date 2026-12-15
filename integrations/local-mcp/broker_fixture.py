@@ -117,9 +117,16 @@ def serve_one(connection, expected_peer_pid, app_context, approve, backend, cloc
             pidfd = os.pidfd_open(peer.pid)
         request = _read_request(packet)
         context = app_context()
+        if not isinstance(context["scope"], (set, frozenset)):
+            raise PermissionError("invalid app consent scope")
+        consent_scope = frozenset(context["scope"])
+        if (type(context["expires_at"]) not in (int, float)
+                or not consent_scope
+                or any(not isinstance(action, str) or not action for action in consent_scope)):
+            raise PermissionError("invalid app consent bounds")
         backend_generation = backend.generation
         _check_binding(request, context, clock())
-        if request["action"] not in context["scope"] or clock() >= context["expires_at"]:
+        if request["action"] not in consent_scope or clock() >= context["expires_at"]:
             raise PermissionError("consent scope unavailable")
 
         consent = ConsentRequest(
@@ -136,9 +143,13 @@ def serve_one(connection, expected_peer_pid, app_context, approve, backend, cloc
             raise PermissionError("operator denied request")
 
         fresh_context = app_context()
+        fresh_scope = fresh_context.get("scope")
         _check_binding(request, fresh_context, clock())
         if (fresh_context["generation"] != context["generation"]
-                or request["action"] not in fresh_context["scope"]
+                or not isinstance(fresh_scope, (set, frozenset))
+                or frozenset(fresh_scope) != consent_scope
+                or request["action"] not in fresh_scope
+                or fresh_context["expires_at"] != context["expires_at"]
                 or clock() >= fresh_context["expires_at"]):
             raise PermissionError("app grant changed")
         if backend.generation != backend_generation:
