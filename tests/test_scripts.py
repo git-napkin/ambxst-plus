@@ -2295,6 +2295,63 @@ class TestComputerUse(unittest.TestCase):
             self.assertLessEqual(result["bytes"], result["max_bytes"])
             self.assertEqual((result["width"], result["height"]), (640, 480))
             self.assertAlmostEqual(result["scale"], 0.16)
+            self.assertAlmostEqual(result["scale_x"], 640 / 4000)
+            self.assertAlmostEqual(result["scale_y"], 480 / 3000)
+
+    def test_real_asymmetric_resize_coordinate_mapping(self):
+        import struct
+        import zlib
+        from ai.computer_use.coords import preview_to_logical
+        from ai.computer_use.screenshot import prepare_payload
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(
+                ">I", zlib.crc32(kind + data) & 0xffffffff
+            )
+
+        width, height = 1280, 720
+        raw = b"".join(
+            b"\0" + bytes((x % 256 for x in range(width))) * 3
+            for _y in range(height)
+        )
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b"")
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "asymmetric.png"
+            source.write_bytes(png)
+            result = prepare_payload(
+                str(source), max_width=30, max_height=17,
+                max_bytes=1024, fmt="jpeg", quality=70,
+            )
+        self.assertNotEqual(result["width"] / width, result["height"] / height)
+        self.assertEqual(result["scale_x"], result["width"] / width)
+        self.assertEqual(result["scale_y"], result["height"] / height)
+        center_x = result["width"] // 2
+        center_y = result["height"] // 2
+        logical_x, logical_y = preview_to_logical(center_x, center_y, result)
+        expected_x = int(round(center_x / result["scale_x"]))
+        expected_y = int(round(center_y / result["scale_y"]))
+        self.assertEqual((logical_x, logical_y), (expected_x, expected_y))
+
+    def test_bad_resized_dimensions_fail_closed(self):
+        from unittest.mock import patch
+        from ai.computer_use.screenshot import prepare_payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "bad-dimensions.png"
+            source.write_bytes(PNG_1X1)
+            def convert(_src, dest, _extra):
+                Path(dest).write_bytes(b"encoded")
+            def dimensions(path):
+                return (1280, 720) if Path(path) == source else (0, 0)
+            with patch("ai.computer_use.screenshot._run_convert", side_effect=convert), patch(
+                "ai.computer_use.screenshot.identify_size", side_effect=dimensions
+            ), self.assertRaisesRegex(RuntimeError, "resized screenshot dimensions"):
+                prepare_payload(str(source), max_width=100, max_height=100, fmt="jpeg")
 
     def test_compact_tree_and_selectors(self):
         from ai.computer_use.atspi import _states_from_flags, compact_tree, resolve_node

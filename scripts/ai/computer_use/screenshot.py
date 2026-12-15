@@ -131,6 +131,8 @@ def prepare_payload(
             "coordinate_width": coord_w,
             "coordinate_height": coord_h,
             "scale": 1.0,
+            "scale_x": 1.0,
+            "scale_y": 1.0,
             "resized": False,
             "bytes": len(data),
             "original_bytes": original_bytes,
@@ -151,21 +153,23 @@ def prepare_payload(
         out_path = os.path.join(tmp_dir, "out.jpg" if fmt == "jpeg" else "out.png")
         extra = ["-quality", str(q)] if fmt == "jpeg" else []
         _run_convert(work, out_path, extra)
-        with open(out_path, "rb") as fh:
-            data = fh.read()
+        encoded_bytes = os.path.getsize(out_path)
         for _attempt in range(8):
-            if len(data) <= cap_bytes:
+            if encoded_bytes <= cap_bytes:
                 break
-            ratio = max(0.2, (cap_bytes / float(len(data))) ** 0.5 * 0.9)
+            ratio = max(0.2, (cap_bytes / float(encoded_bytes)) ** 0.5 * 0.9)
             shrink = os.path.join(tmp_dir, "shrink.png")
             _run_convert(work, shrink, ["-resize", "%s%%" % max(1, int(round(ratio * 100)))])
             _run_convert(shrink, out_path, extra)
-            with open(out_path, "rb") as fh:
-                data = fh.read()
+            encoded_bytes = os.path.getsize(out_path)
             work = shrink
-        if len(data) > cap_bytes:
+        if encoded_bytes > cap_bytes:
             raise RuntimeError("screenshot could not be reduced below the image byte limit")
         width, height = identify_size(out_path)
+        if not width or not height:
+            raise RuntimeError("could not read resized screenshot dimensions")
+        with open(out_path, "rb") as fh:
+            data = fh.read()
         durable = os.path.join(
             tempfile.gettempdir(),
             "ambxst+_cu_vision_%s.%s" % (os.path.basename(path).replace(".", "_"), "jpg" if fmt == "jpeg" else "png"),
@@ -180,7 +184,9 @@ def prepare_payload(
             "coordinate_width": coord_w,
             "coordinate_height": coord_h,
             "scale": image_scale,
-            "resized": abs(image_scale - 1.0) > 0.001,
+            "scale_x": width / float(coord_w),
+            "scale_y": height / float(coord_h),
+            "resized": width != coord_w or height != coord_h,
             "bytes": len(data),
             "original_bytes": os.path.getsize(path),
             "max_bytes": cap_bytes,

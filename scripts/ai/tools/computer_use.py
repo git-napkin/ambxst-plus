@@ -334,6 +334,8 @@ def _capture(ctx, args, raise_window=None):
         k: prepared[k]
         for k in (
             "scale",
+            "scale_x",
+            "scale_y",
             "width",
             "height",
             "origin_x",
