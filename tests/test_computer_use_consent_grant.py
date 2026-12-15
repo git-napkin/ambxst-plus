@@ -61,6 +61,13 @@ class GrantLifecycleTests(unittest.TestCase):
         self.assertFalse(self.grants.approve(token, "client", {"input"}, "DP-1"))
         self.assertFalse(self.consumer.perform(token, "client", "capture", "DP-1"))
 
+    def test_pending_request_expires_before_approval(self):
+        token = self.grants.request("client", {"capture"}, "DP-1", ttl_seconds=2)
+        self.now += 2
+        self.assertEqual(self.grants.state, "expired")
+        self.assertFalse(self.grants.approve(token, "client", {"capture"}, "DP-1"))
+        self.assertFalse(self.consumer.perform(token, "client", "capture", "DP-1"))
+
     def test_expiry_revocation_and_generation_invalidate_token(self):
         token = self.grant(ttl=5)
         self.now += 5
