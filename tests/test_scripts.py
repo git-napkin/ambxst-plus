@@ -2411,6 +2411,47 @@ class TestComputerUse(unittest.TestCase):
                     self.assertIn("end", calls)
                     self.assertFalse(ctx.computer_use_approved)
 
+    def test_cancelled_focus_blocks_followup_actions(self):
+        from unittest.mock import patch
+        from ai.tools.computer_use import UseComputerTool
+
+        tool = UseComputerTool()
+        actions = (
+            {"action": "snapshot"},
+            {"action": "click", "x": 10, "y": 10},
+            {"action": "scroll", "x": 10, "y": 10},
+            {"action": "type", "text": "fixture"},
+            {"action": "key", "key": "ENTER"},
+        )
+        for args in actions:
+            with self.subTest(action=args["action"]):
+                ctx = _ctx(".", execution_profile={"computerUse": "AlwaysAllow"})
+                cancelled = tool.cancelled()
+                with patch("ai.tools.computer_use._native", return_value={"ok": True}), patch(
+                    "ai.tools.computer_use._ensure_focus", return_value=cancelled
+                ), patch("ai.tools.computer_use._resolve_point") as point, patch(
+                    "ai.tools.computer_use._window_list"
+                ) as windows, patch(
+                    "ai.tools.computer_use.atspi.snapshot_tree"
+                ) as tree, patch(
+                    "ai.tools.computer_use.cu_input.click"
+                ) as click, patch(
+                    "ai.tools.computer_use.cu_input.scroll"
+                ) as scroll, patch(
+                    "ai.tools.computer_use.cu_input.type_text"
+                ) as typed, patch(
+                    "ai.tools.computer_use.cu_input.press_key"
+                ) as key:
+                    result = tool._one(ctx, args)
+                self.assertEqual(result["status"], "Cancelled")
+                point.assert_not_called()
+                windows.assert_not_called()
+                tree.assert_not_called()
+                click.assert_not_called()
+                scroll.assert_not_called()
+                typed.assert_not_called()
+                key.assert_not_called()
+
     def test_stop_during_wait_skips_observation(self):
         from threading import Event
         from unittest.mock import patch

@@ -828,7 +828,7 @@ class UseComputerTool(Tool):
             return _capture(ctx, args, raise_window=args.get("raise_window"))
         if action == "snapshot":
             focused = _ensure_focus(ctx, args, include_remembered=False)
-            if focused and focused.get("status") == "error":
+            if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                 return focused
             out = _ok(_snapshot_state(ctx, args))
             if args.get("screenshot") is True or out.get("tree_usable") is False:
@@ -837,7 +837,7 @@ class UseComputerTool(Tool):
             return out
         if action == "click":
             focused = _ensure_focus(ctx, args, warp=True)
-            if focused and focused.get("status") == "error":
+            if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                 return focused
             node = None
             if args.get("element_index") not in (None, "") or args.get("role") or args.get("name") or args.get("text"):
@@ -888,7 +888,7 @@ class UseComputerTool(Tool):
             return _ok(_pointer_payload(preview, (x, y)))
         if action == "scroll":
             focused = _ensure_focus(ctx, args, warp=True)
-            if focused and focused.get("status") == "error":
+            if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                 return focused
             x, y, err, _node, preview = _resolve_point(ctx, args)
             if not err and x is not None:
@@ -926,7 +926,7 @@ class UseComputerTool(Tool):
         if action == "type":
             def _type():
                 focused = _ensure_focus(ctx, args)
-                if focused and focused.get("status") == "error":
+                if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                     return focused
                 cu_input.type_text(args.get("text") or "")
                 focused_el = atspi.focused_from_nodes(getattr(ctx, "computer_use_nodes", None) or [])
@@ -939,7 +939,7 @@ class UseComputerTool(Tool):
         if action == "key":
             def _key():
                 focused = _ensure_focus(ctx, args)
-                if focused and focused.get("status") == "error":
+                if _cancelled(ctx, focused) or (focused and focused.get("status") == "error"):
                     return focused
                 spec = args.get("key") or args.get("keys") or ""
                 address = args.get("address") or getattr(ctx, "computer_use_focus_address", "") or ""
