@@ -23,11 +23,13 @@ Singleton {
     property var brokerBindings: ({})
     property int captureAttemptGeneration: 0
     property var _completedCaptureReference: null
+    property var _clickOverlayHandoff: null
     readonly property int completedCaptureReferenceTtlMs: 15000
     readonly property int clickGrantTtlMs: 3000
 
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
+    signal clickOverlayHandoffRequested(string handle, string target)
 
     LocalMcpConsentController {
         id: controller
@@ -91,6 +93,16 @@ Singleton {
         repeat: true
         running: !!root._completedCaptureReference
         onTriggered: root.validateCompletedCaptureReference()
+    }
+
+    property Timer clickOverlayHandoffTimer: Timer {
+        interval: 3500
+        repeat: false
+        onTriggered: {
+            if (root._clickOverlayHandoff)
+                root.clickOverlayHandoffComplete(root._clickOverlayHandoff.handle,
+                    root._clickOverlayHandoff.target, false);
+        }
     }
 
     Connections {
@@ -192,11 +204,49 @@ Singleton {
     }
 
     function removeBrokerBinding(handle) {
-        if (!brokerBindings[handle])
+        const binding = brokerBindings[handle];
+        if (!binding)
             return;
+        if (binding.grantId)
+            ComputerUse.releaseLocalMcpClick(binding.grantId);
+        if (_clickOverlayHandoff && _clickOverlayHandoff.handle === handle) {
+            clickOverlayHandoffTimer.stop();
+            _clickOverlayHandoff = null;
+        }
         const next = Object.assign({}, brokerBindings);
         delete next[handle];
         brokerBindings = next;
+    }
+
+    function clickOverlayHandoffComplete(handle, target, overlayHidden) {
+        const handoff = _clickOverlayHandoff;
+        const binding = brokerBindings[handle];
+        if (!handoff || handoff.handle !== handle || handoff.target !== target)
+            return false;
+        clickOverlayHandoffTimer.stop();
+        _clickOverlayHandoff = null;
+        const sameGrant = !!binding && binding.action === "click.named_output"
+            && binding.phase === "awaiting_overlay" && binding.target === target
+            && binding.grantId === handoff.grantId;
+        const grant = sameGrant ? { type: "local_mcp.click.v1", grantId: binding.grantId,
+            sessionId: binding.sessionId, generation: binding.generation,
+            target: binding.target, targetRevision: binding.targetRevision,
+            captureId: binding.captureId, x: binding.x, y: binding.y,
+            expiresAt: binding.grantExpiresAt } : null;
+        const gate = sameGrant && overlayHidden === true && bindingMatchesCurrent(binding)
+            ? ComputerUse.gateLocalMcpClick(grant, false) : null;
+        const permitted = !!gate && gate.allowed === true;
+        if (permitted) {
+            binding.overlayHidden = true;
+            binding.phase = "awaiting_move";
+        }
+        broker.write(JSON.stringify(bindingMessage("before_click_result",
+            binding || { handle: handle }, permitted)) + "\n");
+        if (!permitted) {
+            invalidateCompletedCaptureReference();
+            removeBrokerBinding(handle);
+        }
+        return permitted;
     }
 
     function bindingMatchesCurrent(binding) {
@@ -372,6 +422,13 @@ Singleton {
         generation++;
         sessionId = "";
         outputRevisionEntries = [];
+        clickOverlayHandoffTimer.stop();
+        _clickOverlayHandoff = null;
+        Object.keys(brokerBindings).forEach(handle => {
+            const binding = brokerBindings[handle];
+            if (binding && binding.grantId)
+                ComputerUse.releaseLocalMcpClick(binding.grantId);
+        });
         brokerBindings = ({});
         if (broker.running) {
             broker.write('{"type":"shutdown"}\n');
@@ -432,12 +489,40 @@ Singleton {
                     target: binding.target, targetRevision: binding.targetRevision,
                     captureId: binding.captureId, x: binding.x, y: binding.y,
                     expiresAt: binding.grantExpiresAt };
-                gate = ComputerUse.gateLocalMcpClick(grant);
+                gate = ComputerUse.gateLocalMcpClick(grant, false);
             }
             const permitted = approved && gate && gate.allowed === true;
+            if (permitted) {
+                binding.phase = "awaiting_overlay";
+                _clickOverlayHandoff = { handle: binding.handle, target: binding.target,
+                    grantId: binding.grantId };
+                clickOverlayHandoffTimer.restart();
+                clickOverlayHandoffRequested(binding.handle, binding.target);
+            } else {
+                broker.write(JSON.stringify(bindingMessage("before_click_result",
+                    binding || { handle: message.handle }, false)) + "\n");
+                invalidateCompletedCaptureReference();
+                removeBrokerBinding(message.handle);
+            }
+        } else if (message.type === "before_click_commit") {
+            const binding = brokerBindings[message.handle];
+            const matches = !!binding && binding.action === "click.named_output"
+                && binding.phase === "awaiting_move" && binding.overlayHidden === true
+                && binding.grantId === message.grantId && binding.captureId === message.captureId
+                && binding.target === message.target
+                && binding.targetRevision === message.targetRevision
+                && binding.x === message.x && binding.y === message.y
+                && bindingMatchesCurrent(binding);
+            const grant = matches ? { type: "local_mcp.click.v1", grantId: binding.grantId,
+                sessionId: binding.sessionId, generation: binding.generation,
+                target: binding.target, targetRevision: binding.targetRevision,
+                captureId: binding.captureId, x: binding.x, y: binding.y,
+                expiresAt: binding.grantExpiresAt } : null;
+            const gate = matches ? ComputerUse.gateLocalMcpClick(grant, true) : null;
+            const permitted = !!gate && gate.allowed === true;
             if (permitted)
                 binding.phase = "dispatching";
-            broker.write(JSON.stringify(bindingMessage("before_click_result",
+            broker.write(JSON.stringify(bindingMessage("before_click_commit_result",
                 binding || { handle: message.handle }, permitted)) + "\n");
             if (!permitted) {
                 invalidateCompletedCaptureReference();
@@ -481,6 +566,8 @@ Singleton {
     function approve(handle) {
         const binding = brokerBindings[handle];
         if (binding && binding.action === "click.named_output") {
+            if (!controller.enrolledAdapter)
+                return controller.approveEnrollment(handle);
             binding.grantId = Qt.createUuid().replace(/[{}-]/g, "").toLowerCase();
             binding.grantExpiresAt = Math.min(binding.expiresAt, Date.now() + clickGrantTtlMs);
         }
@@ -508,6 +595,13 @@ Singleton {
         invalidateCompletedCaptureReference();
         captureAttemptGeneration++;
         cancelActiveRequests();
+        clickOverlayHandoffTimer.stop();
+        _clickOverlayHandoff = null;
+        Object.keys(brokerBindings).forEach(handle => {
+            const binding = brokerBindings[handle];
+            if (binding && binding.action === "click.named_output")
+                removeBrokerBinding(handle);
+        });
         return controller.invalidate();
     }
 

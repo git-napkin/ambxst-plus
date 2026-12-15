@@ -306,7 +306,10 @@ TestCase {
         compare(consent.pendingRequest.x, 321);
         compare(consent.pendingRequest.y, 123);
         verify(!consent.pendingRequest.adapterEnrolled);
-        verify(consent.approve(first.handle));
+        verify(consent.approveEnrollment(first.handle));
+        compare(decisionSpy.count, 1);
+        compare(decisionSpy.signalArguments[0][1], false);
+        compare(fakeBackend.actions.length, 0);
         compare(consent.enrolledAdapter.uid, 1000);
         compare(consent.enrolledAdapter.pid, 4321);
         compare(consent.enrolledAdapter.start, 12345);

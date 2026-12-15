@@ -32,6 +32,7 @@ Singleton {
     property var _disabledMice: []
     property string _devicesIntent: ""
     property bool ending: false
+    property string localMcpClickLease: ""
     property bool handoffKeys: false
     property int _pointerEpoch: 0
     property string _verifiedFocusAddress: ""
@@ -267,6 +268,8 @@ Singleton {
     }
 
     function begin(summary) {
+        if (root.localMcpClickLease)
+            return { error: "a local MCP click is at its dispatch boundary" };
         if (GlobalStates.lockscreenVisible)
             return Object.assign({ error: "computer use is blocked while the session is locked" }, root.sessionSnapshot());
         if (root.ending)
@@ -482,7 +485,7 @@ Singleton {
         root.armEscExit();
     }
 
-    function gate(action, summary, localMcpGrant) {
+    function gate(action, summary, localMcpGrant, reserveLocalMcpClick) {
         if (localMcpGrant) {
             if (action !== "click" || localMcpGrant.type !== "local_mcp.click.v1"
                     || typeof localMcpGrant.grantId !== "string"
@@ -501,6 +504,10 @@ Singleton {
             if (GlobalStates.lockscreenVisible || root.ending || root.sessionActive
                     || root.userHasControl || root.composerFocused || root.steerOpen)
                 return { allowed: false, error: "computer use or user control is active" };
+            if (root.localMcpClickLease && root.localMcpClickLease !== localMcpGrant.grantId)
+                return { allowed: false, error: "another local click is at its dispatch boundary" };
+            if (reserveLocalMcpClick === true)
+                root.localMcpClickLease = localMcpGrant.grantId;
             return { allowed: true };
         }
         if (GlobalStates.lockscreenVisible)
@@ -524,8 +531,15 @@ Singleton {
         };
     }
 
-    function gateLocalMcpClick(grant) {
-        return root.gate("click", "", grant);
+    function gateLocalMcpClick(grant, reserve) {
+        return root.gate("click", "", grant, reserve === true);
+    }
+
+    function releaseLocalMcpClick(grantId) {
+        if (typeof grantId !== "string" || root.localMcpClickLease !== grantId)
+            return false;
+        root.localMcpClickLease = "";
+        return true;
     }
 
     function handleSession(args) {

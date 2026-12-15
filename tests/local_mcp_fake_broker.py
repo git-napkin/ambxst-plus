@@ -13,6 +13,9 @@ sys.path.insert(0, str(local_mcp))
 
 from app_broker import run  # noqa: E402
 
+_last_backend = None
+_cursor_position = None
+
 
 def _chunk(kind, payload):
     return (struct.pack(">I", len(payload)) + kind + payload
@@ -29,13 +32,22 @@ def fake_png(width=2, height=2):
 
 class FakeBackend:
     def __init__(self, _target, cancel_check=None):
+        global _last_backend
         self.geometry = (1, "synthetic", 2, 2, 0, 0, 1.0, 0)
         self.identity = (1, 2, 3)
         self.cancel_check = cancel_check
+        _last_backend = self
 
     def check(self):
         if self.cancel_check and self.cancel_check():
             raise InterruptedError("fixture backend cancelled")
+
+    def verify_click_target(self, x, y):
+        overlay_file = os.environ.get("FAKE_CLICK_OVERLAY_FILE")
+        if os.environ.get("FAKE_CLICK_OVERLAY") == "1" or (overlay_file and Path(overlay_file).exists()):
+            raise PermissionError("synthetic assistant overlay is still mapped")
+        if _cursor_position != (x, y):
+            raise ValueError("synthetic cursor missed approved point")
 
     def capture(self):
         marker = os.environ.get("FAKE_CAPTURE_STARTED")
@@ -50,8 +62,18 @@ class FakeBackend:
 
 
 if __name__ == "__main__":
-    def fake_click(target, x, y, _cancel_check=None):
+    def fake_click(target, x, y, _cancel_check=None, before_button_check=None):
+        global _cursor_position
+        _cursor_position = (x, y)  # Simulated pointer movement in the fake compositor.
+        output_file = os.environ.get("FAKE_CLICK_OUTPUT_CHANGED_FILE")
+        if (os.environ.get("FAKE_CLICK_OUTPUT_CHANGED") == "1"
+                or (output_file and Path(output_file).exists())):
+            _last_backend.geometry = (1, "changed", 2, 2, 0, 0, 1.0, 0)
         marker = os.environ.get("FAKE_CLICK_DISPATCH")
+        if before_button_check is not None and before_button_check() is not True:
+            raise InterruptedError("fixture pre-button check denied dispatch")
+        if _cursor_position != (x, y):
+            raise PermissionError("fixture cursor changed after the pre-button check")
         if marker:
             import json
             with open(marker, "w", encoding="utf-8") as stream:
@@ -60,4 +82,7 @@ if __name__ == "__main__":
 
     arguments = sys.argv[1:]
     socket_path = arguments[1] if arguments[:1] == ["--socket"] else arguments[0]
-    run(socket_path, capture_backend_factory=FakeBackend, click_dispatcher=fake_click)
+    def fake_dispatch(target, x, y, cancel_check, before_button_check):
+        fake_click(target, x, y, cancel_check, before_button_check)
+
+    run(socket_path, capture_backend_factory=FakeBackend, click_dispatcher=fake_dispatch)

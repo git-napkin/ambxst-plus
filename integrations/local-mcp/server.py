@@ -246,6 +246,26 @@ class Desktop:
     def check(self):
         require(self.snapshot() == self.geometry)
 
+    def verify_click_target(self, x, y):
+        self.check()
+        layers = json.loads(run("hyprctl", "-j", "layers", cancel_check=self.cancel_check))
+
+        def contains_assistant_overlay(value):
+            if isinstance(value, dict):
+                if value.get("namespace") == "ambxst+:assistant":
+                    return True
+                return any(contains_assistant_overlay(item) for item in value.values())
+            if isinstance(value, list):
+                return any(contains_assistant_overlay(item) for item in value)
+            return False
+
+        require(not contains_assistant_overlay(layers),
+                "assistant approval overlay is still mapped")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ai"))
+        from computer_use import input as cu_input
+        require(cu_input.cursor_position() == (int(x), int(y)),
+                "cursor did not reach the approved click point")
+
     def capture(self):
         self.check()
         data = run("grim", "-s", "1", "-o", self.output, "-",

@@ -43,6 +43,34 @@ PanelWindow {
     visible: assistantOpen && !ComputerUse.sessionActive
     exclusionMode: ExclusionMode.Ignore
     property bool restoringAfterComputerUse: false
+    property string localMcpHandoffHandle: ""
+
+    Connections {
+        target: LocalMcpConsent
+        function onClickOverlayHandoffRequested(handle, target) {
+            if (assistantPopup.screen.name !== target)
+                return;
+            assistantPopup.localMcpHandoffHandle = handle;
+            if (assistantPopup.assistantOpen)
+                Visibilities.setActiveModule("");
+            else
+                Qt.callLater(assistantPopup.reportLocalMcpOverlayState);
+        }
+    }
+
+    function reportLocalMcpOverlayState() {
+        if (!localMcpHandoffHandle)
+            return;
+        const handle = localMcpHandoffHandle;
+        const hidden = !assistantOpen && !visible;
+        localMcpHandoffHandle = "";
+        LocalMcpConsent.clickOverlayHandoffComplete(handle, screen.name, hidden);
+    }
+
+    onVisibleChanged: {
+        if (!visible && localMcpHandoffHandle)
+            Qt.callLater(reportLocalMcpOverlayState);
+    }
 
     mask: Region {
         item: assistantOpen && !ComputerUse.sessionActive ? fullMask : emptyMask

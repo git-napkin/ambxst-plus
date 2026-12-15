@@ -374,7 +374,7 @@ def _set_request_live(connection, stdin, owner_stdout, handle, expected_type,
     if time.monotonic() >= approval_deadline or not _live_connection(connection):
         return False
     command = {"type": expected_type, "handle": handle}
-    if expected_type == "before_click":
+    if expected_type in ("before_click", "before_click_commit"):
         command.update({key: binding[key] for key in
                         ("captureId", "targetRevision", "target", "x", "y", "grantId")})
     owner_stdout.write(json.dumps(command, separators=(",", ":")) + "\n")
@@ -401,12 +401,19 @@ def _capture_pixel_to_logical(x, y, geometry):
             int(origin_y + math.floor((y + 0.5) / scale)))
 
 
-def _click_dispatch(target, x, y, cancel_check=None):
+def _click_dispatch(target, x, y, cancel_check=None, pre_button_check=None):
     if cancel_check and cancel_check():
         raise InterruptedError("click request was revoked")
+    if not callable(pre_button_check):
+        raise PermissionError("click dispatch requires a final app and compositor check")
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ai"))
     from computer_use import input as cu_input
     cu_input.movecursor(x, y)
+    if ((cancel_check and cancel_check()) or pre_button_check() is not True
+            or (cancel_check and cancel_check())):
+        raise InterruptedError("click request was revoked")
+    if cu_input.cursor_position() != (int(x), int(y)):
+        raise PermissionError("cursor moved away from the approved click point")
     if cancel_check and cancel_check():
         raise InterruptedError("click request was revoked")
     cu_input.click("left", 1)
@@ -531,8 +538,28 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
             if (time.monotonic() >= action_deadline or cancellation.check()
                     or _process_start_time(peer_pid) != peer_start):
                 raise InterruptedError("click request was revoked")
+            def before_button():
+                if (time.monotonic() >= action_deadline or cancellation.check()
+                        or _process_start_time(peer_pid) != peer_start):
+                    return False
+                if not _set_request_live(connection, owner_stdin, owner_stdout, handle,
+                        "before_click_commit", request, session, binding, action_deadline):
+                    return False
+                if cancellation.check() or _process_start_time(peer_pid) != peer_start:
+                    return False
+                if (getattr(backend, "geometry", None) != click_record["geometry"]
+                        or getattr(backend, "identity", None) != click_record["identity"]):
+                    raise ValueError("click target changed while moving the pointer")
+                verify_target = getattr(backend, "verify_click_target", None)
+                if not callable(verify_target):
+                    raise PermissionError("compositor click target verification is unavailable")
+                verify_target(logical_x, logical_y)
+                return (time.monotonic() < action_deadline and not cancellation.check()
+                        and _process_start_time(peer_pid) == peer_start)
+
             dispatcher = click_dispatcher or _click_dispatch
-            dispatcher(request["target"], logical_x, logical_y, cancellation.check)
+            dispatcher(request["target"], logical_x, logical_y, cancellation.check,
+                       before_button)
             if (time.monotonic() >= action_deadline or cancellation.check()
                     or not _live_connection(connection)):
                 raise InterruptedError("click request was revoked")
@@ -573,7 +600,7 @@ def serve_one(connection, owner_stdin, owner_stdout, session,
                 "geometry": tuple(backend.geometry), "identity": backend.identity,
                 "expiresAt": time.monotonic() + CAPTURE_REFERENCE_SECONDS,
             }
-    except (OSError, ValueError, TypeError, PermissionError, ConnectionError,
+    except (OSError, ValueError, TypeError, PermissionError, ConnectionError, RuntimeError,
             subprocess.SubprocessError, struct.error):
         if not transfer_started:
             try:

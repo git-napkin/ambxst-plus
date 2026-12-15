@@ -290,12 +290,16 @@ class AppBrokerTests(unittest.TestCase):
 
     def test_real_stdio_click_uses_one_owner_approved_fresh_capture_and_fake_dispatch(self):
         marker = str(Path(self.temp.name) / "click.json")
+        overlay_file = str(Path(self.temp.name) / "overlay-active")
+        output_changed_file = str(Path(self.temp.name) / "output-changed")
         self.owner.stdin.write('{"type":"shutdown"}\n')
         self.owner.stdin.flush()
         self.owner.wait(timeout=2)
         self._close_process(self.owner)
         self.owner = self._start_broker(FAKE_BROKER,
-            extra_env={"FAKE_CLICK_DISPATCH": marker})
+            extra_env={"FAKE_CLICK_DISPATCH": marker,
+                       "FAKE_CLICK_OVERLAY_FILE": overlay_file,
+                       "FAKE_CLICK_OUTPUT_CHANGED_FILE": output_changed_file})
         self.assertEqual(read_line(self.owner), {"type": "ready"})
         client = self._start_real_mcp_server()
         try:
@@ -327,8 +331,11 @@ class AppBrokerTests(unittest.TestCase):
             revoked_event = read_line(self.owner)
             self._owner_write(self._click_binding("decision", revoked_event))
             self.assertEqual(read_line(self.owner)["type"], "before_click")
-            self._owner_write({"type":"before_click_result", "handle":revoked_event["handle"],
-                               "approved":False})
+            self._owner_write(self._click_binding("before_click_result", revoked_event))
+            commit_event = read_line(self.owner)
+            self.assertEqual(commit_event["type"], "before_click_commit")
+            self._owner_write({"type":"before_click_commit_result",
+                "handle":revoked_event["handle"], "approved":False})
             revoked = read_line(client)
             self.assertTrue(revoked["result"]["isError"])
             self.assertEqual(read_line(self.owner), {"type":"complete",
@@ -366,6 +373,13 @@ class AppBrokerTests(unittest.TestCase):
                 "x":1, "y":1, "grantId":click_grant})
             self._owner_write(self._click_binding("before_click_result", click_event,
                                                    grantId=click_grant))
+            commit = read_line(self.owner)
+            self.assertEqual(commit, {"type":"before_click_commit",
+                "handle":click_event["handle"], "captureId":capture_id,
+                "target":"DP-test", "targetRevision":11, "x":1, "y":1,
+                "grantId":click_grant})
+            self._owner_write(self._click_binding("before_click_commit_result", click_event,
+                                                   grantId=click_grant))
             clicked = read_line(client)
             self.assertEqual(clicked["id"], 5)
             self.assertIn("One left click dispatched", clicked["result"]["content"][0]["text"])
@@ -380,6 +394,61 @@ class AppBrokerTests(unittest.TestCase):
             client.stdin.flush()
             reused = read_line(client)
             self.assertTrue(reused["result"]["isError"])
+            self.assertFalse(read_line(self.owner)["success"])
+
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":7, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            overlay_capture = self._read_request_event()
+            self._respond(overlay_capture, True)
+            self._authorize_capture_stages(overlay_capture)
+            read_line(client)
+            self.assertEqual(read_line(self.owner)["success"], True)
+            overlay_id = overlay_capture["captureId"]
+            Path(overlay_file).touch()
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":8, "method":"tools/call",
+                "params":{"name":"click", "arguments":{"capture_id":overlay_id,
+                                                               "x":1,"y":1}}}) + "\n")
+            client.stdin.flush()
+            overlay_event = read_line(self.owner)
+            self._owner_write(self._click_binding("decision", overlay_event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click")
+            self._owner_write(self._click_binding("before_click_result", overlay_event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click_commit")
+            self._owner_write(self._click_binding("before_click_commit_result", overlay_event))
+            overlay_denied = read_line(client)
+            self.assertTrue(overlay_denied["result"]["isError"])
+            self.assertFalse(Path(marker).read_text() == "")
+            self.assertEqual(json.loads(Path(marker).read_text()),
+                {"target":"DP-test", "x":1, "y":1, "button":"left", "count":1})
+            self.assertFalse(read_line(self.owner)["success"])
+            Path(overlay_file).unlink()
+
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":9, "method":"tools/call",
+                "params":{"name":"capture", "arguments":{"output":"DP-test"}}}) + "\n")
+            client.stdin.flush()
+            changed_capture = self._read_request_event()
+            self._respond(changed_capture, True)
+            self._authorize_capture_stages(changed_capture)
+            read_line(client)
+            self.assertEqual(read_line(self.owner)["success"], True)
+            changed_id = changed_capture["captureId"]
+            Path(output_changed_file).touch()
+            client.stdin.write(json.dumps({"jsonrpc":"2.0", "id":10, "method":"tools/call",
+                "params":{"name":"click", "arguments":{"capture_id":changed_id,
+                                                               "x":1,"y":1}}}) + "\n")
+            client.stdin.flush()
+            changed_event = read_line(self.owner)
+            self._owner_write(self._click_binding("decision", changed_event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click")
+            self._owner_write(self._click_binding("before_click_result", changed_event))
+            self.assertEqual(read_line(self.owner)["type"], "before_click_commit")
+            self._owner_write(self._click_binding("before_click_commit_result", changed_event))
+            changed_denied = read_line(client)
+            self.assertTrue(changed_denied["result"]["isError"])
+            self.assertEqual(json.loads(Path(marker).read_text()),
+                {"target":"DP-test", "x":1, "y":1, "button":"left", "count":1})
+            self.assertFalse(read_line(self.owner)["success"])
         finally:
             if client.poll() is None:
                 client.terminate()

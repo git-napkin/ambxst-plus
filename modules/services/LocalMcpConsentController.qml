@@ -220,10 +220,25 @@ QtObject {
             _resolve(request, false);
             return false;
         }
-        if (_clickAction(request.action) && !enrolledAdapter)
-            enrolledAdapter = { uid: request.peerUid, pid: request.peerPid,
-                start: request.peerStart };
         _resolve(request, true);
+        return true;
+    }
+
+    function approveEnrollment(handle) {
+        const request = pendingRequest;
+        if (!request || !_clickAction(request.action) || enrolledAdapter
+                || typeof handle !== "string" || handle !== request.handle)
+            return false;
+        if (clock() >= request.expiresAt || !request.connectionOpen
+                || !_contextMatches(request)) {
+            _resolve(request, false);
+            return false;
+        }
+        enrolledAdapter = { uid: request.peerUid, pid: request.peerPid,
+            start: request.peerStart };
+        // Enrollment is its own visible decision. Deny this click request so
+        // it can never double as permission to dispatch input.
+        _resolve(request, false);
         return true;
     }
 
