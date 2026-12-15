@@ -1,0 +1,173 @@
+import QtQuick
+import QtQuick.Layouts
+import qs.modules.theme
+import qs.modules.components
+import qs.config
+
+StyledRect {
+    id: root
+
+    property var consentController: null
+    property var request: consentController ? consentController.pendingRequest : null
+    property string focusedAction: "reject"
+    visible: request !== null
+    focus: visible
+    Keys.enabled: visible
+    Keys.onLeftPressed: focusedAction = "reject"
+    Keys.onRightPressed: focusedAction = "approve"
+    Keys.onReturnPressed: activateFocusedAction()
+    Keys.onEnterPressed: activateFocusedAction()
+    Keys.onEscapePressed: rejectRequest()
+    radius: Styling.popupRadius() - 8
+    variant: "surface"
+    implicitWidth: parent ? parent.width : 240
+    implicitHeight: content.implicitHeight + 20
+
+    function approveRequest() {
+        if (!request)
+            return false;
+        return consentController.approve(request.handle);
+    }
+
+    function rejectRequest() {
+        if (!request)
+            return false;
+        return consentController.reject(request.handle);
+    }
+
+    function activateFocusedAction() {
+        if (focusedAction === "approve")
+            return approveRequest();
+        return rejectRequest();
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            focusedAction = "reject";
+            forceActiveFocus();
+        }
+    }
+
+    ColumnLayout {
+        id: content
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 10
+        spacing: 8
+
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("Local MCP request")
+            color: Colors.overSurface
+            font.family: Config.theme.font
+            font.pixelSize: Styling.fontSize(-1)
+            font.weight: Font.Medium
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: root.request ? root.request.peerLabel : ""
+            color: Colors.outline
+            font.family: Config.theme.monoFont
+            font.pixelSize: Styling.fontSize(-3)
+            wrapMode: Text.Wrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: root.request
+                ? qsTr("Expires at %1").arg(new Date(root.request.expiresAt).toLocaleTimeString())
+                : ""
+            color: Colors.outline
+            font.family: Config.theme.monoFont
+            font.pixelSize: Styling.fontSize(-3)
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: root.request
+                ? qsTr("Set brightness to %1 on %2?").arg(root.request.value).arg(root.request.target)
+                : ""
+            color: Colors.overSurface
+            font.family: Config.theme.font
+            font.pixelSize: Styling.fontSize(-2)
+            wrapMode: Text.Wrap
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Item { Layout.fillWidth: true }
+
+            StyledRect {
+                id: rejectButton
+                variant: "error"
+                radius: Styling.radius(-4)
+                implicitHeight: 30
+                implicitWidth: rejectText.implicitWidth + 20
+                scale: rejectMouse.pressed ? 0.96 : 1
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: Styling.tint(Colors.overError, Styling.hoverAlpha)
+                    visible: root.focusedAction === "reject"
+                }
+
+                Text {
+                    id: rejectText
+                    anchors.centerIn: parent
+                    text: qsTr("Reject")
+                    color: Colors.overError
+                    font.family: Config.theme.font
+                    font.pixelSize: Styling.fontSize(-2)
+                }
+
+                MouseArea {
+                    id: rejectMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: root.focusedAction = "reject"
+                    onClicked: root.rejectRequest()
+                }
+            }
+
+            StyledRect {
+                id: approveButton
+                variant: "primary"
+                radius: Styling.radius(-4)
+                implicitHeight: 30
+                implicitWidth: approveText.implicitWidth + 20
+                scale: approveMouse.pressed ? 0.96 : 1
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: Styling.tint(Colors.overPrimary, Styling.hoverAlpha)
+                    visible: root.focusedAction === "approve"
+                }
+
+                Text {
+                    id: approveText
+                    anchors.centerIn: parent
+                    text: qsTr("Approve once")
+                    color: Colors.overPrimary
+                    font.family: Config.theme.font
+                    font.pixelSize: Styling.fontSize(-2)
+                }
+
+                MouseArea {
+                    id: approveMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: root.focusedAction = "approve"
+                    onClicked: root.approveRequest()
+                }
+            }
+        }
+    }
+}

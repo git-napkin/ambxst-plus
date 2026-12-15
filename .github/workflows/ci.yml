@@ -26,6 +26,15 @@ jobs:
       - name: Check flake
         run: nix flake check
 
+      - name: Run offline local MCP approval QML tests
+        run: |
+          nix develop --command bash -lc '
+            export QT_QPA_PLATFORM=offscreen
+            export QML2_IMPORT_PATH="$GITHUB_WORKSPACE/tests/qml/stubs:$QML2_IMPORT_PATH"
+            export QML_IMPORT_PATH="$GITHUB_WORKSPACE/tests/qml/stubs:$QML_IMPORT_PATH"
+            qmltestrunner -input tests/qml -silent
+          '
+
   python-tests:
     name: Python Tests
     runs-on: ubuntu-latest

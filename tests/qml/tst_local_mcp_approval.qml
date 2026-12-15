@@ -1,0 +1,152 @@
+import QtQuick
+import QtQuick.Window
+import QtTest
+import "../../modules/services" as Services
+import "../../modules/widgets/assistant" as Assistant
+
+TestCase {
+    id: root
+    name: "LocalMcpApprovalCard"
+    when: windowShown
+
+    property real fakeNow: 100000
+    property var appContext: ({
+        sessionId: "app-session-test",
+        target: "DP-test",
+        targetRevision: 4,
+        generation: 2
+    })
+
+    Services.LocalMcpConsentController {
+        id: consent
+        enabled: true
+        contextProvider: () => root.appContext
+        clock: () => root.fakeNow
+    }
+
+    Window {
+        id: testWindow
+        visible: true
+        width: 480
+        height: 300
+
+        Assistant.LocalMcpApprovalCard {
+            id: card
+            anchors.top: parent.top
+            width: 420
+            consentController: consent
+        }
+    }
+
+    QtObject {
+        id: fakeBackend
+        property var actions: []
+        function apply(request) {
+            actions = actions.concat([{
+                action: request.action,
+                target: request.target,
+                value: request.value
+            }]);
+        }
+    }
+
+    SignalSpy {
+        id: decisionSpy
+        target: consent
+        signalName: "brokerDecision"
+    }
+
+    Connections {
+        target: consent
+        function onFakeActionApproved(request) {
+            fakeBackend.apply(request);
+        }
+    }
+
+    function init() {
+        consent.invalidate();
+        consent.usedHandles = ({});
+        consent.usedConnections = ({});
+        consent.enabled = true;
+        fakeBackend.actions = [];
+        decisionSpy.clear();
+        fakeNow = 100000;
+        appContext = ({
+            sessionId: "app-session-test",
+            target: "DP-test",
+            targetRevision: 4,
+            generation: 2
+        });
+    }
+
+    function brokerRequest(handle, connectionId, expiresAt) {
+        return {
+            handle: handle || "A".repeat(43),
+            connectionId: connectionId || "B".repeat(43),
+            peerUid: 1000,
+            peerPid: 4321,
+            action: "fake.set_brightness",
+            value: 65,
+            target: "DP-test",
+            targetRevision: 4,
+            expiresAt: expiresAt === undefined ? fakeNow + 20000 : expiresAt
+        };
+    }
+
+    function test_fakeBrokerRequestFlowsThroughVisibleCardToFakeAction() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        compare(card.request, consent.pendingRequest)
+        verify(card.request !== null)
+        tryCompare(card, "visible", true)
+        compare(card.request.peerLabel, "Local process session (UID 1000, PID 4321)")
+        compare(card.request.action, "fake.set_brightness")
+        compare(card.request.target, "DP-test")
+        compare(card.request.value, 65)
+
+        verify(card.approveRequest())
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.count, 1)
+        compare(decisionSpy.signalArguments[0][0], "A".repeat(43))
+        compare(decisionSpy.signalArguments[0][1], true)
+        compare(fakeBackend.actions.length, 1)
+        compare(fakeBackend.actions[0].action, "fake.set_brightness")
+        compare(fakeBackend.actions[0].target, "DP-test")
+        compare(fakeBackend.actions[0].value, 65)
+
+        verify(!consent.receiveBrokerRequest(brokerRequest()))
+        compare(fakeBackend.actions.length, 1)
+    }
+
+    function test_wrongAgentStyleHandleDoesNotApproveMcpRequest() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        verify(!consent.approve("agent-call-id-1"))
+        verify(consent.pendingRequest !== null)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_rejectAndConnectionCloseDenyWithoutFakeAction() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        verify(card.rejectRequest())
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.actions.length, 0)
+
+        verify(consent.receiveBrokerRequest(brokerRequest("C".repeat(43), "D".repeat(43))))
+        verify(consent.connectionClosed("C".repeat(43)))
+        compare(decisionSpy.count, 2)
+        compare(decisionSpy.signalArguments[1][1], false)
+        compare(fakeBackend.actions.length, 0)
+    }
+
+    function test_expiryAndStaleTargetDenyWithoutFakeAction() {
+        verify(consent.receiveBrokerRequest(brokerRequest()))
+        fakeNow += 20000
+        verify(!card.approveRequest())
+        compare(fakeBackend.actions.length, 0)
+
+        fakeNow = 100000
+        verify(consent.receiveBrokerRequest(brokerRequest("E".repeat(43), "F".repeat(43))))
+        appContext.targetRevision += 1
+        verify(!card.approveRequest())
+        compare(fakeBackend.actions.length, 0)
+    }
+}

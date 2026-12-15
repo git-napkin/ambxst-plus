@@ -24,4 +24,10 @@ Current `Ai.qml` starts `scripts/ai/agent.py` as its own stdio child. An externa
 
 The broker path should be default-off, local Unix-socket only, private to the user runtime directory, and one action per connection. It may authenticate the peer UID and display the kernel PID as an honest session label; it must never claim that PID/UID proves a client binary identity. There is no persistent “always allow” grant. Stop, app lock, target change, connection death, expiry, and denial invalidate the pending request. Do not bridge to `ComputerUse.gate`, desktop input, capture, shell commands, or filesystem/network capabilities until the app-owned request and approval path exists and is independently reviewed.
 
-The current draft intentionally establishes and tests that protocol boundary only. It does not start a listener from Ambxst, show an approval in QML, mutate a real display, or authorize computer use. `broker_fixture.py` remains a separate test contract for an app-owned inherited channel and fake backend; it is not imported by the MCP server or shell.
+The #33 base establishes and tests that protocol boundary only. It does not start a listener from Ambxst, mutate a real display, or authorize computer use. `broker_fixture.py` remains a separate test contract for an app-owned inherited channel and fake backend; it is not imported by the MCP server or shell.
+
+## App approval card prototype
+
+The stacked approval-card draft adds a separate `LocalMcpConsent` state namespace and `LocalMcpApprovalCard`. A fake broker request flows through the card's Approve once/Reject handlers; the only approved effect in the QML test is a fake brightness recorder. The handle is kept separate from agent `call_id`s, consumed once, and checked with the current app session/target/revision. Reject, popup dismissal, timeout, stale context, and connection close deny the fake action. The card displays a kernel-session UID/PID label without claiming executable identity.
+
+The singleton defaults off, and no production process currently calls `receiveBrokerRequest`; this is a UI/consent boundary prototype, not an enabled local MCP control path. QML tests run headless with theme/component stubs so no desktop or display backend is touched.
