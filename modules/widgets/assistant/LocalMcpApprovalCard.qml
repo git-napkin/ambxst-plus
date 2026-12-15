@@ -100,7 +100,13 @@ StyledRect {
         Text {
             Layout.fillWidth: true
             text: root.request
-                ? qsTr("Set brightness to %1 on %2?").arg(root.request.value).arg(root.request.target)
+                ? (root.request.action === "fake.capture_named_output"
+                    ? qsTr("Capture %1 (%2 × %3)?")
+                        .arg(root.request.target)
+                        .arg(root.request.geometry.width)
+                        .arg(root.request.geometry.height)
+                    : qsTr("Set brightness to %1 on %2?")
+                        .arg(root.request.value).arg(root.request.target))
                 : ""
             color: Colors.overSurface
             font.family: Config.theme.font

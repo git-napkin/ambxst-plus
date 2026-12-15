@@ -1,5 +1,6 @@
 import QtQml
 import QtQuick
+import "MonitorGeometry.js" as MonitorGeometry
 
 // QML state boundary for a broker request. The broker handle must be minted
 // by the app-owned broker and delivered over its private stdio channel.
@@ -29,6 +30,7 @@ QtObject {
 
     signal brokerDecision(var handle, bool approved)
     signal fakeActionApproved(var request)
+    signal fakeCaptureApproved(var request)
 
     function _opaqueHandle(value) {
         return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -44,19 +46,49 @@ QtObject {
             && current.target === request.target
             && Number.isInteger(current.targetRevision)
             && current.targetRevision === request.targetRevision
-            && current.generation === request.generation;
+            && current.generation === request.generation
+            && (request.action !== "fake.capture_named_output"
+                || (_validOutputGeometry(current.outputGeometry)
+                    && MonitorGeometry.captureDimensionsMatch(current.outputGeometry,
+                        request.geometry.width, request.geometry.height)));
+    }
+
+    function _validGeometry(value) {
+        return !!value && typeof value === "object" && Object.keys(value).length === 2
+            && Object.prototype.hasOwnProperty.call(value, "width")
+            && Object.prototype.hasOwnProperty.call(value, "height")
+            && Number.isInteger(value.width) && value.width > 0 && value.width <= 8192
+            && Number.isInteger(value.height) && value.height > 0 && value.height <= 8192
+            && value.width * value.height <= 16777216;
+    }
+
+    function _validOutputGeometry(value) {
+        return !!value && typeof value === "object"
+            && Number.isInteger(value.captureWidth) && value.captureWidth > 0 && value.captureWidth <= 8192
+            && Number.isInteger(value.captureHeight) && value.captureHeight > 0 && value.captureHeight <= 8192
+            && value.captureWidth * value.captureHeight <= 16777216;
     }
 
     function receiveBrokerRequest(payload) {
         if (!enabled || pendingRequest || !payload || typeof payload !== "object")
+            return false;
+        const expectedKeys = ["handle", "connectionId", "peerUid", "peerPid", "action",
+            "target", "targetRevision", "expiresAt"];
+        expectedKeys.push(payload.action === "fake.capture_named_output" ? "geometry" : "value");
+        if (Object.keys(payload).length !== expectedKeys.length
+                || expectedKeys.some(key => !Object.prototype.hasOwnProperty.call(payload, key)))
             return false;
         if (!_opaqueHandle(payload.handle) || !_opaqueHandle(payload.connectionId)
                 || payload.handle === payload.connectionId
                 || usedHandles[payload.handle] || usedConnections[payload.connectionId]
                 || !Number.isInteger(payload.peerUid) || payload.peerUid < 0
                 || !Number.isInteger(payload.peerPid) || payload.peerPid <= 0
-                || payload.action !== "fake.set_brightness"
-                || !Number.isInteger(payload.value) || payload.value < 10 || payload.value > 100
+                || !["fake.set_brightness", "fake.capture_named_output"].includes(payload.action)
+                || (payload.action === "fake.set_brightness"
+                    && (!Number.isInteger(payload.value) || payload.value < 10 || payload.value > 100))
+                || (payload.action === "fake.capture_named_output"
+                    && (!_validGeometry(payload.geometry)
+                        || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(payload.target)))
                 || typeof payload.target !== "string" || !payload.target
                 || payload.target.length > 128
                 || !Number.isInteger(payload.targetRevision) || payload.targetRevision < 0
@@ -75,6 +107,11 @@ QtObject {
                 || typeof current.sessionId !== "string" || !current.sessionId
                 || !Number.isInteger(current.generation))
             return false;
+        if (payload.action === "fake.capture_named_output"
+                && (!_validOutputGeometry(current.outputGeometry)
+                    || !MonitorGeometry.captureDimensionsMatch(current.outputGeometry,
+                        payload.geometry.width, payload.geometry.height)))
+            return false;
 
         pendingRequest = {
             handle: payload.handle,
@@ -85,6 +122,8 @@ QtObject {
                 + ", PID " + payload.peerPid + ")",
             action: payload.action,
             value: payload.value,
+            geometry: payload.action === "fake.capture_named_output"
+                ? { width: payload.geometry.width, height: payload.geometry.height } : null,
             target: current.target,
             targetRevision: current.targetRevision,
             appSessionId: current.sessionId,
@@ -155,8 +194,12 @@ QtObject {
         usedConnections[request.connectionId] = true;
         pendingRequest = null;
         brokerDecision(request.handle, approved === true);
-        if (approved === true)
-            fakeActionApproved(request);
+        if (approved === true) {
+            if (request.action === "fake.capture_named_output")
+                fakeCaptureApproved(request);
+            else
+                fakeActionApproved(request);
+        }
         return true;
     }
 

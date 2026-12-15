@@ -15,7 +15,8 @@ TestCase {
         locked: false,
         target: "DP-test",
         targetRevision: 4,
-        generation: 2
+        generation: 2,
+        outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
     })
 
     Services.LocalMcpConsentController {
@@ -42,11 +43,20 @@ TestCase {
     QtObject {
         id: fakeBackend
         property var actions: []
+        property var captures: []
         function apply(request) {
             actions = actions.concat([{
                 action: request.action,
                 target: request.target,
                 value: request.value
+            }]);
+        }
+        function capture(request) {
+            captures = captures.concat([{
+                output: request.target,
+                width: request.geometry.width,
+                height: request.geometry.height,
+                result: "fake-image-bytes"
             }]);
         }
     }
@@ -62,6 +72,9 @@ TestCase {
         function onFakeActionApproved(request) {
             fakeBackend.apply(request);
         }
+        function onFakeCaptureApproved(request) {
+            fakeBackend.capture(request);
+        }
     }
 
     function init() {
@@ -71,6 +84,7 @@ TestCase {
         consent.enabled = true;
         consent.expiryTimerIntervalOverride = -1;
         fakeBackend.actions = [];
+        fakeBackend.captures = [];
         decisionSpy.clear();
         fakeNow = 100000;
         appContext = ({
@@ -78,7 +92,8 @@ TestCase {
             locked: false,
             target: "DP-test",
             targetRevision: 4,
-            generation: 2
+            generation: 2,
+            outputGeometry: ({ captureWidth: 1920, captureHeight: 1080 })
         });
     }
 
@@ -94,6 +109,14 @@ TestCase {
             targetRevision: 4,
             expiresAt: expiresAt === undefined ? fakeNow + 20000 : expiresAt
         };
+    }
+
+    function captureRequest(handle, connectionId, expiresAt) {
+        const request = brokerRequest(handle, connectionId, expiresAt);
+        request.action = "fake.capture_named_output";
+        delete request.value;
+        request.geometry = { width: 1920, height: 1080 };
+        return request;
     }
 
     function test_fakeBrokerRequestFlowsThroughVisibleCardToFakeAction() {
@@ -112,12 +135,74 @@ TestCase {
         compare(decisionSpy.signalArguments[0][0], "A".repeat(43))
         compare(decisionSpy.signalArguments[0][1], true)
         compare(fakeBackend.actions.length, 1)
+        compare(fakeBackend.captures.length, 0)
         compare(fakeBackend.actions[0].action, "fake.set_brightness")
         compare(fakeBackend.actions[0].target, "DP-test")
         compare(fakeBackend.actions[0].value, 65)
 
         verify(!consent.receiveBrokerRequest(brokerRequest()))
         compare(fakeBackend.actions.length, 1)
+    }
+
+    function test_namedOutputCaptureFlowsThroughVisibleConsentToFakeCapture() {
+        verify(consent.receiveBrokerRequest(captureRequest()))
+        compare(card.request, consent.pendingRequest)
+        tryCompare(card, "visible", true)
+        compare(card.request.action, "fake.capture_named_output")
+        compare(card.request.target, "DP-test")
+        compare(card.request.geometry.width, 1920)
+        compare(card.request.geometry.height, 1080)
+
+        verify(card.approveRequest())
+
+        compare(consent.pendingRequest, null)
+        compare(decisionSpy.signalArguments[0][1], true)
+        compare(fakeBackend.actions.length, 0)
+        compare(fakeBackend.captures.length, 1)
+        compare(fakeBackend.captures[0].output, "DP-test")
+        compare(fakeBackend.captures[0].width, 1920)
+        compare(fakeBackend.captures[0].height, 1080)
+        compare(fakeBackend.captures[0].result, "fake-image-bytes")
+    }
+
+    function test_deniedNamedOutputCaptureHasNoFakeCapture() {
+        verify(consent.receiveBrokerRequest(captureRequest()))
+        verify(card.rejectRequest())
+
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.captures.length, 0)
+    }
+
+    function test_staleCaptureTargetGeometryDeniesWithoutCapture() {
+        verify(consent.receiveBrokerRequest(captureRequest()))
+        appContext.outputGeometry.captureWidth = 1600
+
+        verify(!card.approveRequest())
+
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.captures.length, 0)
+    }
+
+    function test_disabledControllerDeniesNamedOutputCapture() {
+        verify(consent.receiveBrokerRequest(captureRequest()))
+        consent.enabled = false
+
+        verify(!consent.approve("A".repeat(43)))
+        compare(decisionSpy.signalArguments[0][1], false)
+        compare(fakeBackend.captures.length, 0)
+        consent.enabled = true
+    }
+
+    function test_captureRequestRejectsPathsAndUnboundedGeometry() {
+        const withPath = captureRequest()
+        withPath.path = "/tmp/screen.png"
+        verify(!consent.receiveBrokerRequest(withPath))
+
+        const oversized = captureRequest()
+        oversized.geometry = { width: 8193, height: 1080 }
+        verify(!consent.receiveBrokerRequest(oversized))
+        compare(consent.pendingRequest, null)
+        compare(fakeBackend.captures.length, 0)
     }
 
     function test_wrongAgentStyleHandleDoesNotApproveMcpRequest() {
