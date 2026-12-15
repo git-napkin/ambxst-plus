@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import os
 import urllib.error
 import urllib.request
 
@@ -194,6 +195,21 @@ def _run_jobs(jobs):
 
 def list_models(ctx, custom_endpoint="", custom_models=None, custom_name="", ignore_catalog=None, manual_models=None):
     models = []
+    try:
+        from pathlib import Path
+        from .chatgpt_session import Authority, SecretService, Sessions
+        from .providers.chatgpt_plan import list_account_models
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+        store = SecretService()
+        sessions = Sessions(store, Authority(), config_home / "ambxst-plus" / "locks")
+        for client_id, subject in store.identities():
+            try:
+                token = sessions.access((client_id, subject))
+                models.extend(list_account_models(token, client_id, subject))
+            except Exception:
+                continue
+    except Exception:
+        pass
     jobs = []
     ignore_catalog = ignore_catalog if ignore_catalog is not None else getattr(ctx, "ignore_catalog", None) or {}
     manual_models = manual_models if manual_models is not None else getattr(ctx, "manual_models", None) or {}

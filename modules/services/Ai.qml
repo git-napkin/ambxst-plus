@@ -264,6 +264,12 @@ Singleton {
             endpoint: model.endpoint,
             key_id: model.key_id || model.provider
         };
+        if (model.client_id)
+            payload.client_id = model.client_id;
+        if (model.subject)
+            payload.subject = model.subject;
+        if (model.accepts_images === false)
+            payload.accepts_images = false;
         if (model.inputModalities && model.inputModalities.length)
             payload.input_modalities = model.inputModalities;
         else if (model.input_modalities && model.input_modalities.length)

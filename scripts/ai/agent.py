@@ -414,6 +414,8 @@ class Agent:
         self.emit({"type": "error", "error": "unhandled cmd: %s" % cmd})
 
     def _tool_schemas(self):
+        if str((self.model or {}).get("provider") or "").lower() == "chatgpt_plan":
+            return []
         names = advertised_tool_names(self.ctx)
         for tool in self.registry._tools.values():
             if tool.name not in names and getattr(tool, "command", None):
@@ -423,6 +425,16 @@ class Agent:
     def _api_key(self):
         provider = (self.model.get("provider") or "").lower()
         key_id = self.model.get("key_id") or provider
+        if provider == "chatgpt_plan":
+            from pathlib import Path
+            from ai.chatgpt_session import Authority, CredentialError, SecretService, Sessions
+            client_id = self.model.get("client_id") or ""
+            subject = self.model.get("subject") or ""
+            if not client_id or not subject:
+                raise CredentialError("Select a signed-in ChatGPT plan model.")
+            config_home = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+            sessions = Sessions(SecretService(), Authority(), config_home / "ambxst-plus" / "locks")
+            return sessions.access((client_id, subject))
         return self.ctx.get_key(key_id)
 
     def _ensure_system(self):
