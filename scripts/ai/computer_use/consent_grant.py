@@ -99,6 +99,7 @@ class GrantLifecycle:
             return False
 
         if (target != pending.target
+                or type(target_revision) is not int
                 or target_revision != pending.target_revision
                 or session_id != pending.session_id):
             self.revoke()

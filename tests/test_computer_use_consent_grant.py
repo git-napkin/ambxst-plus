@@ -140,6 +140,15 @@ class GrantLifecycleTests(unittest.TestCase):
         ))
         self.assertEqual(self.grants.state, "revoked")
 
+    def test_boolean_target_revision_is_not_accepted_as_integer(self):
+        token = self.grants.request(
+            "local-client:demo", {"capture"}, "DP-1", 1, "session-abc"
+        )
+        self.assertFalse(self.grants.approve(
+            token, "local-client:demo", {"capture"}, "DP-1", True, "session-abc"
+        ))
+        self.assertEqual(self.grants.state, "revoked")
+
     def test_pending_request_expires_before_approval(self):
         token = self.grants.request(
             "local-client:demo", {"capture"}, "DP-1", 1, "session-abc", ttl_seconds=2
