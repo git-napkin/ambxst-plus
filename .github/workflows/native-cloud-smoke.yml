@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ca741f0e50038ed01bb853f8488e7aaa2107e395
+          ref: 330b9ce8d1e4fb6fac57bd6cc31956d42462e4e9
           persist-credentials: false
       - uses: cachix/install-nix-action@v31
         with:
@@ -25,7 +25,7 @@ jobs:
           cat > "$RUNNER_TEMP/native-smoke" <<'SH'
           set -euo pipefail
           out="$GITHUB_WORKSPACE/native-evidence"
-          tmp=$(mktemp -d)
+          tmp=$(mktemp -d /tmp/hq.XXXXXX)
           export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run"
           mkdir -m 700 -p "$HOME" "$XDG_RUNTIME_DIR"
           unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
@@ -41,7 +41,10 @@ jobs:
           test -n "$parent_sock"
           export WAYLAND_DISPLAY="$(basename "$parent_sock")"
           export QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
-          : > "$tmp/hyprland.conf"
+          printf 'debug {\n disable_logs = false\n}\n' > "$tmp/hyprland.conf"
+          ls -l /dev/dri > "$out/drm-nodes.txt" 2>&1 || true
+          if [ ! -d /dev/dri ]; then echo "Runner exposes no /dev/dri devices"; fi
+          export AQ_TRACE=1 AQ_NO_KMS_REQUIREMENT=1 AQ_NO_MODIFIERS=1
           Hyprland --version > "$out/hypr-version.txt" 2>&1
           Hyprland --config "$tmp/hyprland.conf" > "$out/hyprland.log" 2>&1 &
           hypr=$!
