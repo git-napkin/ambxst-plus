@@ -126,8 +126,7 @@ QtObject {
             if (exitCode === 0) {
                 try {
                     var rawMonitors = JSON.parse(monitorsProcess.stdout.text)
-                    var normalized = rawMonitors.map(m => ({
-                        ...MonitorGeometry.monitorDescriptor({
+                    var normalized = rawMonitors.map(m => Object.assign(MonitorGeometry.monitorDescriptor({
                             name: m.name,
                             width: m.width,
                             height: m.height,
@@ -137,7 +136,7 @@ QtObject {
                             transform: m.metadata?.transform,
                             x: m.metadata?.x,
                             y: m.metadata?.y
-                        }),
+                        }), {
                         id: m.id,
                         width: m.width,
                         height: m.height,
@@ -287,10 +286,7 @@ QtObject {
         for (var i = 0; i < qsScreens.length; i++) {
              var s = qsScreens[i];
              const monitor = AxctlService.monitorFor(s);
-             mappedMonitors.push({
-                 ...MonitorGeometry.monitorDescriptor(monitor, s),
-                 id: i
-             });
+             mappedMonitors.push(Object.assign(MonitorGeometry.monitorDescriptor(monitor, s), { id: i }));
         }
         root.monitors = mappedMonitors;
         
