@@ -1,1 +1,204 @@
-bmFtZTogQ2xvdWQgZGVza3RvcCBhY2NlcHRhbmNlCm9uOgogIHB1c2g6CiAgICBicmFuY2hlczogW3FhL2Nsb3VkLWRlc2t0b3AtMjAyNjEyMTddCnBlcm1pc3Npb25zOgogIGNvbnRlbnRzOiByZWFkCmpvYnM6CiAgZGVza3RvcDoKICAgIHJ1bnMtb246IHVidW50dS1sYXRlc3QKICAgIHRpbWVvdXQtbWludXRlczogMTgKICAgIHN0cmF0ZWd5OgogICAgICBmYWlsLWZhc3Q6IGZhbHNlCiAgICAgIG1hdHJpeDoKICAgICAgICBpbmNsdWRlOgogICAgICAgICAgLSBsYW5lOiBiYXNlbGluZQogICAgICAgICAgICByZXZpc2lvbjogODQ5N2YxMzg2M2RiNmEyMjA5ZmM5NWUyYmVlZDVjZWE5MmY0ODY2YgogICAgICAgICAgLSBsYW5lOiBjYW5kaWRhdGUKICAgICAgICAgICAgcmV2aXNpb246IDZlMTIzODNiMjJmYzUwYTg2YTliZmZhOTZiYjRjZDZlMjdmNzU0YTIKICAgIHN0ZXBzOgogICAgICAtIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjQKICAgICAgICB3aXRoOgogICAgICAgICAgcmVmOiAke3sgbWF0cml4LnJldmlzaW9uIH19CiAgICAgICAgICBwZXJzaXN0LWNyZWRlbnRpYWxzOiBmYWxzZQogICAgICAtIHVzZXM6IGNhY2hpeC9pbnN0YWxsLW5peC1hY3Rpb25AdjMxCiAgICAgICAgd2l0aDoKICAgICAgICAgIGV4dHJhX25peF9jb25maWc6IHwKICAgICAgICAgICAgZXhwZXJpbWVudGFsLWZlYXR1cmVzID0gbml4LWNvbW1hbmQgZmxha2VzCiAgICAgIC0gbmFtZTogT3BlbiB0aGUgcmVhbCBzaGVsbCBhbmQgbmF2aWdhdGUgU2V0dGluZ3MKICAgICAgICBzaGVsbDogYmFzaAogICAgICAgIGVudjoKICAgICAgICAgIFFBX0xBTkU6ICR7eyBtYXRyaXgubGFuZSB9fQogICAgICAgIHJ1bjogfAogICAgICAgICAgc2V0IC1ldW8gcGlwZWZhaWwKICAgICAgICAgIG1rZGlyIC1wICIkR0lUSFVCX1dPUktTUEFDRS9jbG91ZC1ldmlkZW5jZSIKICAgICAgICAgIGNhdCA+ICIkUlVOTkVSX1RFTVAvZGVza3RvcC10ZXN0IiA8PCdTSCcKICAgICAgICAgIHNldCAtZXVvIHBpcGVmYWlsCiAgICAgICAgICBvdXQ9IiRHSVRIVUJfV09SS1NQQUNFL2Nsb3VkLWV2aWRlbmNlIgogICAgICAgICAgdG1wPSQobWt0ZW1wIC1kIC90bXAvYW1ieHN0LXFhLlhYWFhYWFhYKQogICAgICAgICAgZXhwb3J0IEhPTUU9IiR0bXAvaG9tZSIgWERHX1JVTlRJTUVfRElSPSIkdG1wL3J1biIKICAgICAgICAgIGV4cG9ydCBYREdfQ09ORklHX0hPTUU9IiRIT01FLy5jb25maWciIFhER19DQUNIRV9IT01FPSIkSE9NRS8uY2FjaGUiIFhER19EQVRBX0hPTUU9IiRIT01FLy5sb2NhbC9zaGFyZSIgWERHX1NUQVRFX0hPTUU9IiRIT01FLy5sb2NhbC9zdGF0ZSIKICAgICAgICAgIG1rZGlyIC1wICIkSE9NRSIgIiRYREdfUlVOVElNRV9ESVIiCiAgICAgICAgICBjaG1vZCA3MDAgIiRYREdfUlVOVElNRV9ESVIiCiAgICAgICAgICB1bnNldCBESVNQTEFZIFdBWUxBTkRfRElTUExBWSBTV0FZU09DSyBIWVBSTEFORF9JTlNUQU5DRV9TSUdOQVRVUkUKICAgICAgICAgIGV4cG9ydCBXTFJfQkFDS0VORFM9aGVhZGxlc3MgV0xSX0hFQURMRVNTX09VVFBVVFM9MSBXTFJfTElCSU5QVVRfTk9fREVWSUNFUz0xIFdMUl9SRU5ERVJFUj1waXhtYW4gUVRfUVBBX1BMQVRGT1JNPXdheWxhbmQgUVNHX1JISV9CQUNLRU5EPW9wZW5nbCBMSUJHTF9BTFdBWVNfU09GVFdBUkU9MSBHQUxMSVVNX0RSSVZFUj1sbHZtcGlwZQogICAgICAgICAgcHJpbnRmICdvdXRwdXQgKiBtb2RlIDE5MjB4MTA4MFxub3V0cHV0ICogYmcgIzE2MjMzMiBzb2xpZF9jb2xvclxuc2VhdCBzZWF0MCBmYWxsYmFjayB0cnVlXG4nID4gIiR0bXAvc3dheS5jb25mIgogICAgICAgICAgc3dheSAtYyAiJHRtcC9zd2F5LmNvbmYiID4gIiRvdXQvc3dheS5sb2ciIDI+JjEgJgogICAgICAgICAgd209JCEKICAgICAgICAgIHRyYXAgJ3JjPSQ/OyBraWxsICIkd20iICIke2FwcDotfSIgMj4vZGV2L251bGwgfHwgdHJ1ZTsgaWYgWyAiJHJjIiAtbmUgMCBdOyB0aGVuIHRhaWwgLTMwICIkb3V0L3N3YXkubG9nIiAiJG91dC9hbWJ4c3QubG9nIiAyPi9kZXYvbnVsbCB8fCB0cnVlOyBmaScgRVhJVAogICAgICAgICAgZm9yIGkgaW4gJChzZXEgMSA1MCk7IGRvCiAgICAgICAgICAgIHdmPSQoZmluZCAiJFhER19SVU5USU1FX0RJUiIgLW1heGRlcHRoIDEgLXR5cGUgcyAtbmFtZSAnd2F5bGFuZC0qJyB8IGhlYWQgLTEpCiAgICAgICAgICAgIHNmPSQoZmluZCAiJFhER19SVU5USU1FX0RJUiIgLW1heGRlcHRoIDEgLXR5cGUgcyAtbmFtZSAnc3dheS1pcGMuKicgfCBoZWFkIC0xKQogICAgICAgICAgICBpZiBbIC1uICIkd2YiIF0gJiYgWyAtbiAiJHNmIiBdOyB0aGVuIGJyZWFrOyBmaQogICAgICAgICAgICBzbGVlcCAuMgogICAgICAgICAgZG9uZQogICAgICAgICAgdGVzdCAtbiAiJHdmIjsgdGVzdCAtbiAiJHNmIgogICAgICAgICAgZXhwb3J0IFdBWUxBTkRfRElTUExBWT0iJHt3ZiMjKi99IiBTV0FZU09DSz0iJHNmIgogICAgICAgICAgYW1ieHN0KyA+ICIkb3V0L2FtYnhzdC5sb2ciIDI+JjEgJgogICAgICAgICAgYXBwPSQhCiAgICAgICAgICBmb3IgaSBpbiAkKHNlcSAxIDYwKTsgZG8KICAgICAgICAgICAgaWYgZ3JlcCAtRnEgJ0NvbmZpZ3VyYXRpb24gTG9hZGVkJyAiJG91dC9hbWJ4c3QubG9nIjsgdGhlbiBicmVhazsgZmkKICAgICAgICAgICAgaWYgISBraWxsIC0wICIkYXBwIjsgdGhlbiB0YWlsIC02MCAiJG91dC9hbWJ4c3QubG9nIjsgZXhpdCAxOyBmaQogICAgICAgICAgICBzbGVlcCAuMjUKICAgICAgICAgIGRvbmUKICAgICAgICAgIGdyZXAgLUYgJ0NvbmZpZ3VyYXRpb24gTG9hZGVkJyAiJG91dC9hbWJ4c3QubG9nIgogICAgICAgICAgc2xlZXAgMwogICAgICAgICAgZ3JpbSAiJG91dC9kZXNrdG9wLnBuZyIKICAgICAgICAgIGFtYnhzdCsgcnVuIGRhc2hib2FyZC1jb250cm9scwogICAgICAgICAgc2xlZXAgNQogICAgICAgICAgc3dheW1zZyAtdCBnZXRfdHJlZSA+ICIkb3V0L3N3YXktdHJlZS5qc29uIgogICAgICAgICAgc3dheW1zZyAnW3RpdGxlPSJeQW1ieHN0LiogU2V0dGluZ3MkIl0gZm9jdXMnCiAgICAgICAgICBzbGVlcCAxCiAgICAgICAgICBncmltICIkb3V0L3NldHRpbmdzLTAucG5nIgogICAgICAgICAgaWYgY21wIC1zICIkb3V0L2Rlc2t0b3AucG5nIiAiJG91dC9zZXR0aW5ncy0wLnBuZyI7IHRoZW4gZWNobyAiU2V0dGluZ3MgZGlkIG5vdCBkcmF3IGEgbmV3IGZyYW1lIjsgZXhpdCAxOyBmaQogICAgICAgICAgaWYgZ3JlcCAtcSAiRmFpbGVkIHRvIGNyZWF0ZSBncmFwaGljcyBjb250ZXh0IiAiJG91dC9hbWJ4c3QubG9nIjsgdGhlbiBlY2hvICJJbnZhbGlkIGdyYXBoaWNzIGZpeHR1cmUiOyBleGl0IDE7IGZpCiAgICAgICAgICBhbWJ4c3QrIHJ1biBkYXNoYm9hcmQtY29udHJvbHMKICAgICAgICAgIG1rZGlyICIkdG1wL3BhbmVsLXNyYyIKICAgICAgICAgIGdpdCAtQyAiJEdJVEhVQl9XT1JLU1BBQ0UiIGFyY2hpdmUgSEVBRCB8IHRhciAteCAtQyAiJHRtcC9wYW5lbC1zcmMiCiAgICAgICAgICBjYXQgPiAiJHRtcC9wYW5lbC1zcmMvY2xvdWQtcHJvYmUucW1sIiA8PCdRTUwnCiAgICAgICAgICAvL0AgcHJhZ21hIFVzZVFBcHBsaWNhdGlvbgogICAgICAgICAgLy9AIHByYWdtYSBTaGVsbElkIGFtYnhzdC1jbG91ZC1wYW5lbAogICAgICAgICAgaW1wb3J0IFF0UXVpY2sKICAgICAgICAgIGltcG9ydCBRdWlja3NoZWxsCiAgICAgICAgICBpbXBvcnQgcXMuY29uZmlnCiAgICAgICAgICBpbXBvcnQgcXMubW9kdWxlcy50aGVtZQogICAgICAgICAgaW1wb3J0IHFzLm1vZHVsZXMuY29tcG9uZW50cwogICAgICAgICAgaW1wb3J0IHFzLm1vZHVsZXMuc2VydmljZXMKICAgICAgICAgIGltcG9ydCBxcy5tb2R1bGVzLmdsb2JhbHMKICAgICAgICAgIFNoZWxsUm9vdCB7CiAgICAgICAgICAgICAgRmxvYXRpbmdXaW5kb3cgewogICAgICAgICAgICAgICAgICB0aXRsZTogIkFtYnhzdCBDbG91ZCBBSSBQYW5lbCBQcm9iZSIKICAgICAgICAgICAgICAgICAgdmlzaWJsZTogdHJ1ZQogICAgICAgICAgICAgICAgICBpbXBsaWNpdFdpZHRoOiAxMjUwCiAgICAgICAgICAgICAgICAgIGltcGxpY2l0SGVpZ2h0OiA5NjAKICAgICAgICAgICAgICAgICAgY29sb3I6ICIjMjUyNzJiIgogICAgICAgICAgICAgICAgICBMb2FkZXIgewogICAgICAgICAgICAgICAgICAgICAgaWQ6IHBhbmVsCiAgICAgICAgICAgICAgICAgICAgICBhbmNob3JzLmZpbGw6IHBhcmVudAogICAgICAgICAgICAgICAgICAgICAgc291cmNlOiAibW9kdWxlcy93aWRnZXRzL2NvbmZpZy9BaVBhbmVsLnFtbCIKICAgICAgICAgICAgICAgICAgICAgIG9uTG9hZGVkOiBjb25zb2xlLmxvZygiQ0xPVURfQUlfUEFORUxfUkVBRFkiLCAhIWl0ZW0sIGl0ZW0ud2lkdGgsIGl0ZW0uaGVpZ2h0KQogICAgICAgICAgICAgICAgICAgICAgb25TdGF0dXNDaGFuZ2VkOiB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgaWYgKHN0YXR1cyA9PT0gTG9hZGVyLkVycm9yKQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICBjb25zb2xlLmxvZygiQ0xPVURfQUlfUEFORUxfRVJST1IiKQogICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgICAgUU1MCiAgICAgICAgICBwa2c9JChkaXJuYW1lICIkKGRpcm5hbWUgIiQoY29tbWFuZCAtdiBhbWJ4c3QrKSIpIikKICAgICAgICAgIFFNTF9JTVBPUlRfUEFUSD0iJHBrZy9saWIvcXQtNi9xbWwiIFFNTDJfSU1QT1JUX1BBVEg9IiRwa2cvbGliL3F0LTYvcW1sIiBxcyAtcCAiJHRtcC9wYW5lbC1zcmMvY2xvdWQtcHJvYmUucW1sIiA+ICIkb3V0L2FpLXByb2JlLmxvZyIgMj4mMSAmCiAgICAgICAgICBwcm9iZV9waWQ9JCEKICAgICAgICAgIHNsZWVwIDUKICAgICAgICAgIGdyaW0gIiRvdXQvYWktcHJvYmUucG5nIgogICAgICAgICAgZ3JlcCAtRSAnQ0xPVURfQUlfUEFORUxffEFpUGFuZWwucW1sfEZhaWxlZCB0byBsb2FkIGNvbmZpZ3VyYXRpb24nICIkb3V0L2FpLXByb2JlLmxvZyIgfCBoZWFkIC0yNSB8fCB0cnVlCiAgICAgICAgICBraWxsICIkcHJvYmVfcGlkIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgICAgICAgICBhbWJ4c3QrIHJ1biBkYXNoYm9hcmQtY29udHJvbHMKICAgICAgICAgIHNsZWVwIDIKICAgICAgICAgIHRlc3NlcmFjdCAiJG91dC9zZXR0aW5ncy0wLnBuZyIgc3Rkb3V0IC0tcHNtIDExIHRzdiA+ICIkb3V0L3NpZGViYXItb2NyLnRzdiIgMj4gIiRvdXQvb2NyLmxvZyIKICAgICAgICAgIHB5dGhvbjMgLSAiJG91dC9zaWRlYmFyLW9jci50c3YiID4gIiRvdXQvdGFicy50c3YiIDw8J1BZJwogICAgICAgICAgaW1wb3J0IGNzdgogICAgICAgICAgaW1wb3J0IHN5cwogICAgICAgICAgYnlfbmFtZSA9IHt9CiAgICAgICAgICBuYW1lcyA9IFsiTmV0d29yayIsICJCbHVldG9vdGgiLCAiTWl4ZXIiLCAiQUkiLCAiRWZmZWN0cyIsICJUaGVtZSIsICJCaW5kcyIsICJTeXN0ZW0iLCAiQ29tcG9zaXRvciIsICJBbWJ4c3QiXQogICAgICAgICAgd2l0aCBvcGVuKHN5cy5hcmd2WzFdKSBhcyBmOgogICAgICAgICAgICAgIGZvciByIGluIGNzdi5EaWN0UmVhZGVyKGYsIGRlbGltaXRlcj0iXHQiKToKICAgICAgICAgICAgICAgICAgaWYgaW50KHJbImxlZnQiXSkgPj0gMzMwOgogICAgICAgICAgICAgICAgICAgICAgY29udGludWUKICAgICAgICAgICAgICAgICAgd29yZCA9IHJbInRleHQiXS5zdHJpcCgpLmNhc2Vmb2xkKCkKICAgICAgICAgICAgICAgICAgZm9yIG4gaW4gbmFtZXM6CiAgICAgICAgICAgICAgICAgICAgICBpZiB3b3JkID09IG4uY2FzZWZvbGQoKSBvciBuID09ICJBbWJ4c3QiIGFuZCB3b3JkLnN0YXJ0c3dpdGgoImFtYnhzdCIpOgogICAgICAgICAgICAgICAgICAgICAgICAgIGJ5X25hbWUuc2V0ZGVmYXVsdChuLCAoaW50KHJbImxlZnQiXSkgKyBpbnQoclsid2lkdGgiXSkgLy8gMiwgaW50KHJbInRvcCJdKSArIGludChyWyJoZWlnaHQiXSkgLy8gMikpCiAgICAgICAgICBpZiBub3QgYWxsKG4gaW4gYnlfbmFtZSBmb3IgbiBpbiAoIkJsdWV0b290aCIsICJFZmZlY3RzIiwgIlRoZW1lIiwgIkNvbXBvc2l0b3IiKSk6CiAgICAgICAgICAgICAgcmFpc2UgU3lzdGVtRXhpdCgiQ291bGQgbm90IGFuY2hvciB0aGUgcmVhbCBTZXR0aW5ncyBzaWRlYmFyIikKICAgICAgICAgIHgsIGVmZmVjdHMgPSBieV9uYW1lWyJFZmZlY3RzIl0KICAgICAgICAgIF8sIHRoZW1lID0gYnlfbmFtZVsiVGhlbWUiXQogICAgICAgICAgc3RlcCA9IHRoZW1lIC0gZWZmZWN0cwogICAgICAgICAgaWYgbm90ICgzNSA8PSBzdGVwIDw9IDY1KSBvciBhYnMoZWZmZWN0cyAtIGJ5X25hbWVbIkJsdWV0b290aCJdWzFdIC0gMypzdGVwKSA+IDg6CiAgICAgICAgICAgICAgcmFpc2UgU3lzdGVtRXhpdCgiVW5leHBlY3RlZCBTZXR0aW5ncyBzaWRlYmFyIHNwYWNpbmciKQogICAgICAgICAgZm9yIGksIG4gaW4gZW51bWVyYXRlKG5hbWVzKToKICAgICAgICAgICAgICBwcmludChuLCB4LCBlZmZlY3RzICsgKGkgLSBuYW1lcy5pbmRleCgiRWZmZWN0cyIpKSpzdGVwLCBzZXA9Ilx0IikKICAgICAgICAgIHByaW50KCJTZWFyY2giLCB4LCByb3VuZChlZmZlY3RzIC0gNS4yKnN0ZXApLCBzZXA9Ilx0IikKICAgICAgICAgIFBZCiAgICAgICAgICB3aGlsZSBJRlM9JChwcmludGYgJ1x0JykgcmVhZCAtciBsYWJlbCB4IHk7IGRvCiAgICAgICAgICAgIHN3YXltc2cgInNlYXQgc2VhdDAgY3Vyc29yIHNldCAkeCAkeSIKICAgICAgICAgICAgc3dheW1zZyAic2VhdCBzZWF0MCBjdXJzb3IgcHJlc3MgYnV0dG9uMSIKICAgICAgICAgICAgc3dheW1zZyAic2VhdCBzZWF0MCBjdXJzb3IgcmVsZWFzZSBidXR0b24xIgogICAgICAgICAgICBpZiBbICIkbGFiZWwiID0gU2VhcmNoIF07IHRoZW4gd3R5cGUgLXMgMTUwIENvbXB1dGVyOyBmaQogICAgICAgICAgICBzbGVlcCAyCiAgICAgICAgICAgIGdyaW0gIiRvdXQvdGFiLSRsYWJlbC5wbmciCiAgICAgICAgICBkb25lIDwgIiRvdXQvdGFicy50c3YiCiAgICAgICAgICB0ZXN0IC1zICIkb3V0L3RhYi1BSS5wbmciCiAgICAgICAgICBpZiBjbXAgLXMgIiRvdXQvc2V0dGluZ3MtMC5wbmciICIkb3V0L3RhYi1BSS5wbmciOyB0aGVuIGVjaG8gIkFJIGNsaWNrIGRpZCBub3QgY2hhbmdlIHRoZSByZW5kZXJlZCBmcmFtZSI7IGV4aXQgMTsgZmkKICAgICAgICAgIHRlc3NlcmFjdCAiJG91dC90YWItQUkucG5nIiAiJG91dC9haS1wYW5lbCIgLS1wc20gMTEgMj4+ICIkb3V0L29jci5sb2ciCiAgICAgICAgICBhbWJ4c3QrIHJ1biBkYXNoYm9hcmQtY29udHJvbHMKICAgICAgICAgIHNsZWVwIDIKICAgICAgICAgIGFtYnhzdCsgcnVuIGxhdW5jaGVyCiAgICAgICAgICBzbGVlcCAyCiAgICAgICAgICBncmltICIkb3V0L2xhdW5jaGVyLnBuZyIKICAgICAgICAgIGFtYnhzdCsgcnVuIGxhdW5jaGVyCiAgICAgICAgICBzbGVlcCAyCiAgICAgICAgICBhbWJ4c3QrIHJ1biBkYXNoYm9hcmQtY29udHJvbHMKICAgICAgICAgIHNsZWVwIDIKICAgICAgICAgIGdyaW0gIiRvdXQvc2V0dGluZ3MtcmVvcGVuLnBuZyIKICAgICAgICAgIHRlc3NlcmFjdCAiJG91dC9sYXVuY2hlci5wbmciICIkb3V0L2xhdW5jaGVyIiAtLXBzbSAxMSAyPj4gIiRvdXQvb2NyLmxvZyIKICAgICAgICAgIHRlc3NlcmFjdCAiJG91dC9zZXR0aW5ncy1yZW9wZW4ucG5nIiAiJG91dC9zZXR0aW5ncy1yZW9wZW4iIC0tcHNtIDExIDI+PiAiJG91dC9vY3IubG9nIgogICAgICAgICAgZWNobyAiT0NSIEFJIFNldHRpbmdzOiIKICAgICAgICAgIGNhdCAiJG91dC9haS1wYW5lbC50eHQiCiAgICAgICAgICBlY2hvICJPQ1IgbGF1bmNoZXIgYW5kIHJlb3BlbmVkIFNldHRpbmdzOiIKICAgICAgICAgIGhlYWQgLTQwICIkb3V0L2xhdW5jaGVyLnR4dCIgIiRvdXQvc2V0dGluZ3MtcmVvcGVuLnR4dCIKICAgICAgICAgIGtpbGwgLTAgIiRhcHAiCiAgICAgICAgICBzaGEyNTZzdW0gIiRvdXQiL3RhYi0qLnBuZwogICAgICAgICAgZ3JlcCAtRSAnQWlQYW5lbC5xbWx8VHlwZSAuKiB1bmF2YWlsYWJsZXxGYWlsZWQgdG8gbG9hZCBjb25maWd1cmF0aW9ufENhbm5vdCBhc3NpZ258UmVmZXJlbmNlRXJyb3J8VHlwZUVycm9yJyAiJG91dC9hbWJ4c3QubG9nIiB8IGhlYWQgLTgwIHx8IHRydWUKICAgICAgICAgIGlmIFsgIiRRQV9MQU5FIiA9IGNhbmRpZGF0ZSBdOyB0aGVuCiAgICAgICAgICAgIGdyZXAgLUVpcSAnRXhlY3V0aW9uIHByb2ZpbGV8T3ZlcmxheScgIiRvdXQvYWktcGFuZWwudHh0IgogICAgICAgICAgICAhIGdyZXAgLUZxICdTcGxpdFBhcnNlciBpcyBub3QgYSB0eXBlJyAiJG91dC9hbWJ4c3QubG9nIgogICAgICAgICAgZWxzZQogICAgICAgICAgICBncmVwIC1GcSAnU3BsaXRQYXJzZXIgaXMgbm90IGEgdHlwZScgIiRvdXQvYW1ieHN0LmxvZyIKICAgICAgICAgIGZpCiAgICAgICAgICBTSAogICAgICAgICAgZGJ1cz0iIgogICAgICAgICAgd2hpbGUgcmVhZCAtciBwOyBkbwogICAgICAgICAgICBpZiBbIC14ICIkcC9iaW4vZGJ1cy1ydW4tc2Vzc2lvbiIgXTsgdGhlbiBkYnVzPSIkcCI7IGJyZWFrOyBmaQogICAgICAgICAgZG9uZSA8IDwobml4IGJ1aWxkIC0taW5wdXRzLWZyb20gLiAtLW5vLWxpbmsgLS1wcmludC1vdXQtcGF0aHMgbml4cGtncyNkYnVzKQogICAgICAgICAgdGVzdCAtbiAiJGRidXMiCiAgICAgICAgICBtZXNhX3BhdGhzPSQobml4IGJ1aWxkIC0taW5wdXRzLWZyb20gLiAtLW5vLWxpbmsgLS1wcmludC1vdXQtcGF0aHMgbml4cGtncyNtZXNhXm91dCxkcml2ZXJzIDI+L2Rldi9udWxsIHx8IG5peCBidWlsZCAtLWlucHV0cy1mcm9tIC4gLS1uby1saW5rIC0tcHJpbnQtb3V0LXBhdGhzIG5peHBrZ3MjbWVzYSkKICAgICAgICAgIGV4cG9ydCBMSUJHTF9EUklWRVJTX1BBVEg9IiIKICAgICAgICAgIGV4cG9ydCBfX0VHTF9WRU5ET1JfTElCUkFSWV9GSUxFTkFNRVM9IiIKICAgICAgICAgIHdoaWxlIHJlYWQgLXIgcDsgZG8KICAgICAgICAgICAgaWYgWyAtZCAiJHAvbGliL2RyaSIgXTsgdGhlbgogICAgICAgICAgICAgIExJQkdMX0RSSVZFUlNfUEFUSD0iJHtMSUJHTF9EUklWRVJTX1BBVEg6KyRMSUJHTF9EUklWRVJTX1BBVEg6fSRwL2xpYi9kcmkiCiAgICAgICAgICAgIGZpCiAgICAgICAgICAgIHdoaWxlIHJlYWQgLXIganNvbjsgZG8KICAgICAgICAgICAgICBfX0VHTF9WRU5ET1JfTElCUkFSWV9GSUxFTkFNRVM9IiR7X19FR0xfVkVORE9SX0xJQlJBUllfRklMRU5BTUVTOiskX19FR0xfVkVORE9SX0xJQlJBUllfRklMRU5BTUVTOn0kanNvbiIKICAgICAgICAgICAgZG9uZSA8IDwoZmluZCAiJHAvc2hhcmUvZ2x2bmQvZWdsX3ZlbmRvci5kIiAtbmFtZSAnKm1lc2EqLmpzb24nIDI+L2Rldi9udWxsIHx8IHRydWUpCiAgICAgICAgICBkb25lIDw8PCAiJG1lc2FfcGF0aHMiCiAgICAgICAgICB0ZXN0IC1uICIkTElCR0xfRFJJVkVSU19QQVRIIgogICAgICAgICAgdGVzdCAtbiAiJF9fRUdMX1ZFTkRPUl9MSUJSQVJZX0ZJTEVOQU1FUyIKICAgICAgICAgIG5peCBzaGVsbCAtLWlucHV0cy1mcm9tIC4gLiNhbWJ4c3RQbHVzIG5peHBrZ3Mjc3dheSBuaXhwa2dzI2dyaW0gbml4cGtncyN3dHlwZSBuaXhwa2dzI2RidXMgbml4cGtncyN0ZXNzZXJhY3QgLWMgIiRkYnVzL2Jpbi9kYnVzLXJ1bi1zZXNzaW9uIiAtLWRidXMtZGFlbW9uPSIkZGJ1cy9iaW4vZGJ1cy1kYWVtb24iIC0tY29uZmlnLWZpbGU9IiRkYnVzL3NoYXJlL2RidXMtMS9zZXNzaW9uLmNvbmYiIC0tIGJhc2ggIiRSVU5ORVJfVEVNUC9kZXNrdG9wLXRlc3QiCiAgICAgIC0gbmFtZTogUHJlc2VydmUgc3ludGhldGljIHNjcmVlbnNob3RzIGFuZCBzdGFydHVwIGxvZ3MKICAgICAgICBpZjogYWx3YXlzKCkKICAgICAgICB1c2VzOiBhY3Rpb25zL3VwbG9hZC1hcnRpZmFjdEB2NAogICAgICAgIHdpdGg6CiAgICAgICAgICBuYW1lOiBjbG91ZC1kZXNrdG9wLWV2aWRlbmNlLSR7eyBtYXRyaXgubGFuZSB9fQogICAgICAgICAgcGF0aDogY2xvdWQtZXZpZGVuY2UvCiAgICAgICAgICByZXRlbnRpb24tZGF5czogMgo=
+name: Cloud desktop acceptance
+on:
+  push:
+    branches: [qa/cloud-desktop-20261217]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: baseline
+            revision: 8497f13863db6a2209fc95e2beed5cea92f4866b
+          - lane: candidate
+            revision: 6e12383b22fc50a86a9bffa96bb4cd6e27f754a2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Open the real shell and navigate Settings
+        shell: bash
+        env:
+          QA_LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/cloud-evidence"
+          cat > "$RUNNER_TEMP/desktop-test" <<'SH'
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/cloud-evidence"
+          tmp=$(mktemp -d /tmp/ambxst-qa.XXXXXXXX)
+          export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
+          export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+          printf 'output * mode 1920x1080\noutput * bg #162332 solid_color\nseat seat0 fallback true\n' > "$tmp/sway.conf"
+          sway -c "$tmp/sway.conf" > "$out/sway.log" 2>&1 &
+          wm=$!
+          trap 'rc=$?; kill "$wm" "${app:-}" 2>/dev/null || true; if [ "$rc" -ne 0 ]; then tail -30 "$out/sway.log" "$out/ambxst.log" 2>/dev/null || true; fi' EXIT
+          for i in $(seq 1 50); do
+            wf=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' | head -1)
+            sf=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'sway-ipc.*' | head -1)
+            if [ -n "$wf" ] && [ -n "$sf" ]; then break; fi
+            sleep .2
+          done
+          test -n "$wf"; test -n "$sf"
+          export WAYLAND_DISPLAY="${wf##*/}" SWAYSOCK="$sf"
+          ambxst+ > "$out/ambxst.log" 2>&1 &
+          app=$!
+          for i in $(seq 1 60); do
+            if grep -Fq 'Configuration Loaded' "$out/ambxst.log"; then break; fi
+            if ! kill -0 "$app"; then tail -60 "$out/ambxst.log"; exit 1; fi
+            sleep .25
+          done
+          grep -F 'Configuration Loaded' "$out/ambxst.log"
+          sleep 3
+          grim "$out/desktop.png"
+          ambxst+ run dashboard-controls
+          sleep 5
+          swaymsg -t get_tree > "$out/sway-tree.json"
+          swaymsg '[title="^Ambxst.* Settings$"] focus'
+          sleep 1
+          grim "$out/settings-0.png"
+          if cmp -s "$out/desktop.png" "$out/settings-0.png"; then echo "Settings did not draw a new frame"; exit 1; fi
+          if grep -q "Failed to create graphics context" "$out/ambxst.log"; then echo "Invalid graphics fixture"; exit 1; fi
+          ambxst+ run dashboard-controls
+          mkdir "$tmp/panel-src"
+          git -C "$GITHUB_WORKSPACE" archive HEAD | tar -x -C "$tmp/panel-src"
+          cat > "$tmp/panel-src/cloud-probe.qml" <<'QML'
+          //@ pragma UseQApplication
+          //@ pragma ShellId ambxst-cloud-panel
+          import QtQuick
+          import Quickshell
+          import qs.config
+          import qs.modules.theme
+          import qs.modules.components
+          import qs.modules.services
+          import qs.modules.globals
+          ShellRoot {
+              FloatingWindow {
+                  title: "Ambxst Cloud AI Panel Probe"
+                  visible: true
+                  implicitWidth: 1250
+                  implicitHeight: 960
+                  color: "#25272b"
+                  Loader {
+                      id: panel
+                      anchors.fill: parent
+                      source: "modules/widgets/config/AiPanel.qml"
+                      onLoaded: console.log("CLOUD_AI_PANEL_READY", !!item, item.width, item.height)
+                      onStatusChanged: {
+                          if (status === Loader.Error)
+                              console.log("CLOUD_AI_PANEL_ERROR")
+                      }
+                  }
+              }
+          }
+          QML
+          pkg=$(dirname "$(dirname "$(command -v ambxst+)")")
+          QML_IMPORT_PATH="$pkg/lib/qt-6/qml" QML2_IMPORT_PATH="$pkg/lib/qt-6/qml" qs -p "$tmp/panel-src/cloud-probe.qml" > "$out/ai-probe.log" 2>&1 &
+          probe_pid=$!
+          sleep 5
+          grim "$out/ai-probe.png"
+          grep -E 'CLOUD_AI_PANEL_|AiPanel.qml|Failed to load configuration' "$out/ai-probe.log" | head -25 || true
+          kill "$probe_pid" 2>/dev/null || true
+          ambxst+ run dashboard-controls
+          sleep 2
+          tesseract "$out/settings-0.png" stdout --psm 11 tsv > "$out/sidebar-ocr.tsv" 2> "$out/ocr.log"
+          python3 - "$out/sidebar-ocr.tsv" > "$out/tabs.tsv" <<'PY'
+          import csv
+          import sys
+          by_name = {}
+          names = ["Network", "Bluetooth", "Mixer", "AI", "Effects", "Theme", "Binds", "System", "Compositor", "Ambxst"]
+          with open(sys.argv[1]) as f:
+              for r in csv.DictReader(f, delimiter="\t"):
+                  if int(r["left"]) >= 330:
+                      continue
+                  word = r["text"].strip().casefold()
+                  for n in names:
+                      if word == n.casefold() or n == "Ambxst" and word.startswith("ambxst"):
+                          by_name.setdefault(n, (int(r["left"]) + int(r["width"]) // 2, int(r["top"]) + int(r["height"]) // 2))
+          if not all(n in by_name for n in ("Bluetooth", "Effects", "Theme", "Compositor")):
+              raise SystemExit("Could not anchor the real Settings sidebar")
+          x, effects = by_name["Effects"]
+          _, theme = by_name["Theme"]
+          step = theme - effects
+          if not (35 <= step <= 65) or abs(effects - by_name["Bluetooth"][1] - 3*step) > 8:
+              raise SystemExit("Unexpected Settings sidebar spacing")
+          for i, n in enumerate(names):
+              print(n, x, effects + (i - names.index("Effects"))*step, sep="\t")
+          print("Search", x, round(effects - 5.2*step), sep="\t")
+          PY
+          while IFS=$(printf '\t') read -r label x y; do
+            swaymsg "seat seat0 cursor set $x $y"
+            swaymsg "seat seat0 cursor press button1"
+            swaymsg "seat seat0 cursor release button1"
+            if [ "$label" = Search ]; then wtype -s 150 Computer; fi
+            sleep 2
+            grim "$out/tab-$label.png"
+          done < "$out/tabs.tsv"
+          test -s "$out/tab-AI.png"
+          if cmp -s "$out/settings-0.png" "$out/tab-AI.png"; then echo "AI click did not change the rendered frame"; exit 1; fi
+          tesseract "$out/tab-AI.png" "$out/ai-panel" --psm 11 2>> "$out/ocr.log"
+          ambxst+ run dashboard-controls
+          sleep 2
+          ambxst+ run launcher
+          sleep 2
+          grim "$out/launcher.png"
+          ambxst+ run launcher
+          sleep 2
+          ambxst+ run dashboard-controls
+          sleep 2
+          grim "$out/settings-reopen.png"
+          tesseract "$out/launcher.png" "$out/launcher" --psm 11 2>> "$out/ocr.log"
+          tesseract "$out/settings-reopen.png" "$out/settings-reopen" --psm 11 2>> "$out/ocr.log"
+          echo "OCR AI Settings:"
+          cat "$out/ai-panel.txt"
+          echo "OCR launcher and reopened Settings:"
+          head -40 "$out/launcher.txt" "$out/settings-reopen.txt"
+          kill -0 "$app"
+          sha256sum "$out"/tab-*.png
+          grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
+          if [ "$QA_LANE" = candidate ]; then
+            grep -Eiq 'Execution profile|Overlay' "$out/ai-panel.txt"
+            ! grep -Fq 'SplitParser is not a type' "$out/ambxst.log"
+          else
+            grep -Fq 'SplitParser is not a type' "$out/ambxst.log"
+          fi
+          SH
+          dbus=""
+          while read -r p; do
+            if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
+          done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
+          test -n "$dbus"
+          mesa_paths=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#mesa^out,drivers 2>/dev/null || nix build --inputs-from . --no-link --print-out-paths nixpkgs#mesa)
+          export LIBGL_DRIVERS_PATH=""
+          export __EGL_VENDOR_LIBRARY_FILENAMES=""
+          while read -r p; do
+            if [ -d "$p/lib/dri" ]; then
+              LIBGL_DRIVERS_PATH="${LIBGL_DRIVERS_PATH:+$LIBGL_DRIVERS_PATH:}$p/lib/dri"
+            fi
+            while read -r json; do
+              __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:+$__EGL_VENDOR_LIBRARY_FILENAMES:}$json"
+            done < <(find "$p/share/glvnd/egl_vendor.d" -name '*mesa*.json' 2>/dev/null || true)
+          done <<< "$mesa_paths"
+          test -n "$LIBGL_DRIVERS_PATH"
+          test -n "$__EGL_VENDOR_LIBRARY_FILENAMES"
+          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#tesseract -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
+      - name: Preserve synthetic screenshots and startup logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-desktop-evidence-${{ matrix.lane }}
+          path: cloud-evidence/
+          retention-days: 2
