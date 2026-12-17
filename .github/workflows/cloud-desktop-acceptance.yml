@@ -72,6 +72,48 @@ jobs:
           grim "$out/settings-0.png"
           if cmp -s "$out/desktop.png" "$out/settings-0.png"; then echo "Settings did not draw a new frame"; exit 1; fi
           if grep -q "Failed to create graphics context" "$out/ambxst.log"; then echo "Invalid graphics fixture"; exit 1; fi
+          ambxst+ run dashboard-controls
+          mkdir "$tmp/panel-src"
+          git -C "$GITHUB_WORKSPACE" archive HEAD | tar -x -C "$tmp/panel-src"
+          cat > "$tmp/panel-src/cloud-probe.qml" <<'QML'
+          //@ pragma UseQApplication
+          //@ pragma ShellId ambxst-cloud-panel
+          import QtQuick
+          import Quickshell
+          import qs.config
+          import qs.modules.theme
+          import qs.modules.components
+          import qs.modules.services
+          import qs.modules.globals
+          ShellRoot {
+              FloatingWindow {
+                  title: "Ambxst Cloud AI Panel Probe"
+                  visible: true
+                  implicitWidth: 1250
+                  implicitHeight: 960
+                  color: "#25272b"
+                  Loader {
+                      id: panel
+                      anchors.fill: parent
+                      source: "modules/widgets/config/AiPanel.qml"
+                      onLoaded: console.log("CLOUD_AI_PANEL_READY", !!item, item.width, item.height)
+                      onStatusChanged: {
+                          if (status === Loader.Error)
+                              console.log("CLOUD_AI_PANEL_ERROR")
+                      }
+                  }
+              }
+          }
+          QML
+          pkg=$(dirname "$(dirname "$(command -v ambxst+)")")
+          QML_IMPORT_PATH="$pkg/lib/qt-6/qml" QML2_IMPORT_PATH="$pkg/lib/qt-6/qml" qs -p "$tmp/panel-src/cloud-probe.qml" > "$out/ai-probe.log" 2>&1 &
+          probe_pid=$!
+          sleep 5
+          grim "$out/ai-probe.png"
+          grep -E 'CLOUD_AI_PANEL_|AiPanel.qml|Failed to load configuration' "$out/ai-probe.log" | head -25 || true
+          kill "$probe_pid" 2>/dev/null || true
+          ambxst+ run dashboard-controls
+          sleep 2
           tesseract "$out/settings-0.png" stdout --psm 11 tsv > "$out/sidebar-ocr.tsv" 2> "$out/ocr.log"
           python3 - "$out/sidebar-ocr.tsv" > "$out/tabs.tsv" <<'PY'
           import csv
