@@ -91,13 +91,12 @@ Singleton {
         for (let i = 0; i < screens.length; i++) {
             const s = screens[i];
             const monitor = AxctlService.monitorFor(s);
-            out.push({
-                ...MonitorGeometry.monitorDescriptor(monitor, s),
-                origin_x: monitor?.x ?? s.x,
-                origin_y: monitor?.y ?? s.y,
-                width: s.width,
-                height: s.height
-            });
+            const descriptor = MonitorGeometry.monitorDescriptor(monitor, s);
+            descriptor.origin_x = monitor?.x ?? s.x;
+            descriptor.origin_y = monitor?.y ?? s.y;
+            descriptor.width = s.width;
+            descriptor.height = s.height;
+            out.push(descriptor);
         }
         return out;
     }

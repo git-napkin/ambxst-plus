@@ -162,7 +162,7 @@ Singleton {
                 return false;
             }
         }
-        const accepted = controller.receiveBrokerRequest({
+        const accepted = controller.receiveBrokerRequest(Object.assign({
             handle: payload.handle,
             connectionId: payload.connectionId,
             peerUid: payload.peerUid,
@@ -171,14 +171,13 @@ Singleton {
             action: action,
             target: payload.target,
             targetRevision: context.targetRevision,
-            expiresAt: payload.expiresAt,
-            ...(isBrightness ? { value: payload.value, monitorIdentity: context.brightnessIdentity }
+            expiresAt: payload.expiresAt
+        }, isBrightness ? { value: payload.value, monitorIdentity: context.brightnessIdentity }
                 : (isClick ? { captureId: payload.captureId, x: payload.x, y: payload.y,
                     width: _completedCaptureReference.width, height: _completedCaptureReference.height,
                     previewData: payload.previewData }
                     : { geometry: { width: context.outputGeometry.captureWidth,
-                        height: context.outputGeometry.captureHeight }, captureId: payload.captureId }))
-        });
+                        height: context.outputGeometry.captureHeight }, captureId: payload.captureId })));
         if (!accepted)
             return false;
         if (isCaptureRequest)
