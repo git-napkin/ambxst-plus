@@ -33,13 +33,13 @@ jobs:
           cat > "$RUNNER_TEMP/desktop-test" <<'SH'
           set -euo pipefail
           out="$GITHUB_WORKSPACE/cloud-evidence"
-          tmp=$(mktemp -d)
+          tmp=$(mktemp -d /tmp/ambxst-qa.XXXXXXXX)
           export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run"
           export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
           mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
-          export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland
+          export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software
           printf 'output * mode 1920x1080\noutput * bg #162332 solid_color\nseat seat0 fallback true\n' > "$tmp/sway.conf"
           sway -c "$tmp/sway.conf" > "$out/sway.log" 2>&1 &
           wm=$!
@@ -65,12 +65,15 @@ jobs:
           ambxst+ run dashboard-controls
           sleep 5
           grim "$out/settings-0.png"
+          if cmp -s "$out/desktop.png" "$out/settings-0.png"; then echo "Settings did not draw a new frame"; exit 1; fi
+          if grep -q "Failed to create graphics context" "$out/ambxst.log"; then echo "Invalid graphics fixture"; exit 1; fi
           for i in $(seq 1 9); do
             wtype -k Down
             sleep 1
             grim "$out/settings-$i.png"
           done
           kill -0 "$app"
+          sha256sum "$out"/settings-*.png
           grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
           SH
           dbus=""
