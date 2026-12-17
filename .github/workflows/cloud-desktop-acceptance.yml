@@ -8,8 +8,19 @@ jobs:
   desktop:
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: baseline
+            revision: 8497f13863db6a2209fc95e2beed5cea92f4866b
+          - lane: candidate
+            revision: 6e12383b22fc50a86a9bffa96bb4cd6e27f754a2
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
@@ -62,11 +73,12 @@ jobs:
           kill -0 "$app"
           grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
           SH
-          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus -c dbus-run-session -- bash "$RUNNER_TEMP/desktop-test"
+          dbus=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
+          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
       - name: Preserve synthetic screenshots and startup logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cloud-desktop-evidence
+          name: cloud-desktop-evidence-${{ matrix.lane }}
           path: cloud-evidence/
           retention-days: 2
