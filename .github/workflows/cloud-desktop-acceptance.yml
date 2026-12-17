@@ -38,10 +38,8 @@ jobs:
           export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
           mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
-          mkdir -p "$XDG_CONFIG_HOME/ambxst+/config"
-          printf '%s\n' '{"shadowOpacity":0}' > "$XDG_CONFIG_HOME/ambxst+/config/theme.json"
           unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
-          export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software
+          export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
           printf 'output * mode 1920x1080\noutput * bg #162332 solid_color\nseat seat0 fallback true\n' > "$tmp/sway.conf"
           sway -c "$tmp/sway.conf" > "$out/sway.log" 2>&1 &
           wm=$!
@@ -157,6 +155,19 @@ jobs:
             if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
           done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
           test -n "$dbus"
+          mesa_paths=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#mesa^out,drivers 2>/dev/null || nix build --inputs-from . --no-link --print-out-paths nixpkgs#mesa)
+          export LIBGL_DRIVERS_PATH=""
+          export __EGL_VENDOR_LIBRARY_FILENAMES=""
+          while read -r p; do
+            if [ -d "$p/lib/dri" ]; then
+              LIBGL_DRIVERS_PATH="${LIBGL_DRIVERS_PATH:+$LIBGL_DRIVERS_PATH:}$p/lib/dri"
+            fi
+            while read -r json; do
+              __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:+$__EGL_VENDOR_LIBRARY_FILENAMES:}$json"
+            done < <(find "$p/share/glvnd/egl_vendor.d" -name '*mesa*.json' 2>/dev/null || true)
+          done <<< "$mesa_paths"
+          test -n "$LIBGL_DRIVERS_PATH"
+          test -n "$__EGL_VENDOR_LIBRARY_FILENAMES"
           nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#tesseract -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
       - name: Preserve synthetic screenshots and startup logs
         if: always()
