@@ -95,25 +95,7 @@ jobs:
           if "AI" not in by_name:
               raise SystemExit("Could not locate the AI tab in the rendered sidebar")
           PY
-          while IFS=
-          kill -0 "$app"
-          sha256sum "$out"/tab-*.png
-          grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
-          SH
-          dbus=""
-          while read -r p; do
-            if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
-          done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
-          test -n "$dbus"
-          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#tesseract -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
-      - name: Preserve synthetic screenshots and startup logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cloud-desktop-evidence-${{ matrix.lane }}
-          path: cloud-evidence/
-          retention-days: 2
-\t' read -r label x y; do
+          while IFS=$(printf '\t') read -r label x y; do
             swaymsg "seat seat0 cursor set $x $y"
             swaymsg "seat seat0 cursor press button1"
             swaymsg "seat seat0 cursor release button1"
@@ -124,7 +106,7 @@ jobs:
           if cmp -s "$out/settings-0.png" "$out/tab-AI.png"; then echo "AI click did not change the rendered frame"; exit 1; fi
           tesseract "$out/tab-AI.png" "$out/ai-panel" --psm 11 2>> "$out/ocr.log"
           kill -0 "$app"
-          sha256sum "$out"/settings-*.png
+          sha256sum "$out"/tab-*.png
           grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
           SH
           dbus=""
@@ -132,7 +114,7 @@ jobs:
             if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
           done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
           test -n "$dbus"
-          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
+          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#tesseract -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
       - name: Preserve synthetic screenshots and startup logs
         if: always()
         uses: actions/upload-artifact@v4
