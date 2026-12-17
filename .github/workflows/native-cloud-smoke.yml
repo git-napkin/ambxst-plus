@@ -1,0 +1,100 @@
+name: Native cloud desktop smoke
+on:
+  push:
+    branches: [qa/cloud-hyprland-20261217]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca741f0e50038ed01bb853f8488e7aaa2107e395
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Open packaged Ambxst on nested Hyprland
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/native-evidence"
+          cat > "$RUNNER_TEMP/native-smoke" <<'SH'
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/native-evidence"
+          tmp=$(mktemp -d)
+          export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run"
+          mkdir -m 700 -p "$HOME" "$XDG_RUNTIME_DIR"
+          unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+          printf 'output * mode 1920x1080\nseat seat0 fallback true\n' > "$tmp/parent.conf"
+          WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 sway -c "$tmp/parent.conf" > "$out/parent.log" 2>&1 &
+          parent=$!
+          trap 'kill "$parent" "$(cat "$tmp/hypr.pid" 2>/dev/null || true)" "$(cat "$tmp/app.pid" 2>/dev/null || true)" 2>/dev/null || true; tail -40 "$out/hyprland.log" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do
+            parent_sock=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' | head -1)
+            if [ -n "$parent_sock" ]; then break; fi
+            sleep .2
+          done
+          test -n "$parent_sock"
+          export WAYLAND_DISPLAY="$(basename "$parent_sock")"
+          export QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+          : > "$tmp/hyprland.conf"
+          Hyprland --version > "$out/hypr-version.txt" 2>&1
+          Hyprland --config "$tmp/hyprland.conf" > "$out/hyprland.log" 2>&1 &
+          hypr=$!
+          printf '%s' "$hypr" > "$tmp/hypr.pid"
+          for _ in $(seq 1 75); do
+            native_sock=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' ! -path "$parent_sock" | head -1)
+            his=$(find "$XDG_RUNTIME_DIR/hypr" -maxdepth 2 -type s -name '.socket.sock' 2>/dev/null | head -1 || true)
+            if [ -n "$native_sock" ] && [ -n "$his" ]; then break; fi
+            kill -0 "$hypr" || exit 1
+            sleep .2
+          done
+          test -n "$native_sock"; test -n "$his"
+          export WAYLAND_DISPLAY="$(basename "$native_sock")" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$(dirname "$his")")"
+          hyprctl -j monitors > "$out/monitors.json"
+          grep -q '"name"' "$out/monitors.json"
+          ambxst+ > "$out/ambxst.log" 2>&1 &
+          app=$!
+          printf '%s' "$app" > "$tmp/app.pid"
+          for _ in $(seq 1 70); do
+            if grep -Fq 'Configuration Loaded' "$out/ambxst.log"; then break; fi
+            kill -0 "$app" || exit 1
+            sleep .25
+          done
+          grep -F 'Configuration Loaded' "$out/ambxst.log"
+          sleep 4
+          grim "$out/desktop.png"
+          for module in launcher dashboard dashboard-controls; do
+            ambxst+ run "$module"
+            sleep 4
+            grim "$out/$module.png"
+            ambxst+ run "$module"
+            sleep 2
+          done
+          kill -0 "$app"
+          sha256sum "$out"/*.png
+          SH
+          dbus=""
+          while read -r p; do
+            if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
+          done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
+          test -n "$dbus"
+          mesa_paths=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#mesa^out,drivers 2>/dev/null || nix build --inputs-from . --no-link --print-out-paths nixpkgs#mesa)
+          export LIBGL_DRIVERS_PATH="" __EGL_VENDOR_LIBRARY_FILENAMES=""
+          while read -r p; do
+            if [ -d "$p/lib/dri" ]; then LIBGL_DRIVERS_PATH="$p/lib/dri"; fi
+            while read -r json; do __EGL_VENDOR_LIBRARY_FILENAMES="$json"; done < <(find "$p/share/glvnd/egl_vendor.d" -name '*mesa*.json' 2>/dev/null || true)
+          done <<< "$mesa_paths"
+          test -n "$LIBGL_DRIVERS_PATH"; test -n "$__EGL_VENDOR_LIBRARY_FILENAMES"
+          nix shell --inputs-from . .#ambxstPlus nixpkgs#hyprland nixpkgs#sway nixpkgs#grim nixpkgs#dbus -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/native-smoke"
+      - name: Preserve synthetic desktop evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-cloud-desktop
+          path: native-evidence/
+          retention-days: 2
