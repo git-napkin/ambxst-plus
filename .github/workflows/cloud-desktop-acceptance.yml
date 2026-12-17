@@ -43,7 +43,7 @@ jobs:
           printf 'output * mode 1920x1080\noutput * bg #162332 solid_color\nseat seat0 fallback true\n' > "$tmp/sway.conf"
           sway -c "$tmp/sway.conf" > "$out/sway.log" 2>&1 &
           wm=$!
-          trap 'kill "$wm" "${app:-}" 2>/dev/null || true' EXIT
+          trap 'rc=$?; kill "$wm" "${app:-}" 2>/dev/null || true; if [ "$rc" -ne 0 ]; then tail -30 "$out/sway.log" "$out/ambxst.log" 2>/dev/null || true; fi' EXIT
           for i in $(seq 1 50); do
             wf=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' | head -1)
             sf=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'sway-ipc.*' | head -1)
@@ -73,7 +73,11 @@ jobs:
           kill -0 "$app"
           grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
           SH
-          dbus=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
+          dbus=""
+          while read -r p; do
+            if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
+          done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
+          test -n "$dbus"
           nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
       - name: Preserve synthetic screenshots and startup logs
         if: always()
