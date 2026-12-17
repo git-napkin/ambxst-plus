@@ -64,14 +64,65 @@ jobs:
           grim "$out/desktop.png"
           ambxst+ run dashboard-controls
           sleep 5
+          swaymsg -t get_tree > "$out/sway-tree.json"
+          swaymsg '[title="^Ambxst.* Settings$"] focus'
+          swaymsg '[title="^Ambxst.* Settings$"] fullscreen enable'
+          sleep 1
           grim "$out/settings-0.png"
           if cmp -s "$out/desktop.png" "$out/settings-0.png"; then echo "Settings did not draw a new frame"; exit 1; fi
           if grep -q "Failed to create graphics context" "$out/ambxst.log"; then echo "Invalid graphics fixture"; exit 1; fi
-          for i in $(seq 1 9); do
-            wtype -k Down
-            sleep 1
-            grim "$out/settings-$i.png"
-          done
+          tesseract "$out/settings-0.png" stdout --psm 11 tsv > "$out/sidebar-ocr.tsv" 2> "$out/ocr.log"
+          python3 - "$out/sidebar-ocr.tsv" > "$out/tabs.tsv" <<'PY'
+          import csv
+          import sys
+          by_name = {}
+          names = ["Network", "Bluetooth", "Mixer", "AI", "Effects", "Theme", "Binds", "System", "Compositor", "Ambxst"]
+          with open(sys.argv[1]) as f:
+              for r in csv.DictReader(f, delimiter="\t"):
+                  if int(r["left"]) >= 330:
+                      continue
+                  word = r["text"].strip().casefold()
+                  for n in names:
+                      if word == n.casefold() or n == "Ambxst" and word.startswith("ambxst"):
+                          by_name.setdefault(n, (int(r["left"]) + int(r["width"]) // 2, int(r["top"]) + int(r["height"]) // 2))
+          if "AI" not in by_name and "Mixer" in by_name and "Effects" in by_name:
+              x, top = by_name["Mixer"]
+              _, bottom = by_name["Effects"]
+              by_name["AI"] = (x, (top + bottom) // 2)
+          for n in names:
+              if n in by_name:
+                  print(n, *by_name[n], sep="\t")
+          if "AI" not in by_name:
+              raise SystemExit("Could not locate the AI tab in the rendered sidebar")
+          PY
+          while IFS=
+          kill -0 "$app"
+          sha256sum "$out"/tab-*.png
+          grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
+          SH
+          dbus=""
+          while read -r p; do
+            if [ -x "$p/bin/dbus-run-session" ]; then dbus="$p"; break; fi
+          done < <(nix build --inputs-from . --no-link --print-out-paths nixpkgs#dbus)
+          test -n "$dbus"
+          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#tesseract -c "$dbus/bin/dbus-run-session" --dbus-daemon="$dbus/bin/dbus-daemon" --config-file="$dbus/share/dbus-1/session.conf" -- bash "$RUNNER_TEMP/desktop-test"
+      - name: Preserve synthetic screenshots and startup logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-desktop-evidence-${{ matrix.lane }}
+          path: cloud-evidence/
+          retention-days: 2
+\t' read -r label x y; do
+            swaymsg "seat seat0 cursor set $x $y"
+            swaymsg "seat seat0 cursor press button1"
+            swaymsg "seat seat0 cursor release button1"
+            sleep 2
+            grim "$out/tab-$label.png"
+          done < "$out/tabs.tsv"
+          test -s "$out/tab-AI.png"
+          if cmp -s "$out/settings-0.png" "$out/tab-AI.png"; then echo "AI click did not change the rendered frame"; exit 1; fi
+          tesseract "$out/tab-AI.png" "$out/ai-panel" --psm 11 2>> "$out/ocr.log"
           kill -0 "$app"
           sha256sum "$out"/settings-*.png
           grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
