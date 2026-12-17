@@ -1,0 +1,72 @@
+name: Cloud desktop acceptance
+on:
+  push:
+    branches: [qa/cloud-desktop-20261217]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Open the real shell and navigate Settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/cloud-evidence"
+          cat > "$RUNNER_TEMP/desktop-test" <<'SH'
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/cloud-evidence"
+          tmp=$(mktemp -d)
+          export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
+          export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland
+          printf 'output * mode 1920x1080\noutput * bg #162332 solid_color\nseat seat0 fallback true\n' > "$tmp/sway.conf"
+          sway -c "$tmp/sway.conf" > "$out/sway.log" 2>&1 &
+          wm=$!
+          trap 'kill "$wm" "${app:-}" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            wf=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' | head -1)
+            sf=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'sway-ipc.*' | head -1)
+            if [ -n "$wf" ] && [ -n "$sf" ]; then break; fi
+            sleep .2
+          done
+          test -n "$wf"; test -n "$sf"
+          export WAYLAND_DISPLAY="${wf##*/}" SWAYSOCK="$sf"
+          ambxst+ > "$out/ambxst.log" 2>&1 &
+          app=$!
+          for i in $(seq 1 60); do
+            if grep -Fq 'Configuration Loaded' "$out/ambxst.log"; then break; fi
+            if ! kill -0 "$app"; then tail -60 "$out/ambxst.log"; exit 1; fi
+            sleep .25
+          done
+          grep -F 'Configuration Loaded' "$out/ambxst.log"
+          sleep 3
+          grim "$out/desktop.png"
+          ambxst+ run dashboard-controls
+          sleep 5
+          grim "$out/settings-0.png"
+          for i in $(seq 1 9); do
+            wtype -k Down
+            sleep 1
+            grim "$out/settings-$i.png"
+          done
+          kill -0 "$app"
+          grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
+          SH
+          nix shell --inputs-from . .#ambxstPlus nixpkgs#sway nixpkgs#grim nixpkgs#wtype nixpkgs#dbus -c dbus-run-session -- bash "$RUNNER_TEMP/desktop-test"
+      - name: Preserve synthetic screenshots and startup logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-desktop-evidence
+          path: cloud-evidence/
+          retention-days: 2
