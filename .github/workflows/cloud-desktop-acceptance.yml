@@ -15,7 +15,7 @@ jobs:
           - lane: baseline
             revision: 8497f13863db6a2209fc95e2beed5cea92f4866b
           - lane: candidate
-            revision: 6e12383b22fc50a86a9bffa96bb4cd6e27f754a2
+            revision: ca741f0e50038ed01bb853f8488e7aaa2107e395
     steps:
       - uses: actions/checkout@v4
         with:
@@ -180,7 +180,8 @@ jobs:
             grep -Eiq 'Execution profile|Overlay' "$out/ai-reopen.txt"
             if grep -Fq 'SplitParser is not a type' "$out/settings-fixture.log"; then exit 1; fi
           else
-            grep -Fq 'SplitParser is not a type' "$out/settings-fixture.log"
+            grep -Fq 'SplitParser is not a type' "$out/ai-probe.log"
+            if grep -Eiq 'Execution profile|Overlay' "$out/ai-panel.txt"; then exit 1; fi
           fi
           SH
           dbus=""
