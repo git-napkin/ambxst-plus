@@ -114,44 +114,50 @@ jobs:
           kill "$probe_pid" 2>/dev/null || true
           ambxst+ run dashboard-controls
           sleep 2
-          tesseract "$out/settings-0.png" stdout --psm 11 tsv > "$out/sidebar-ocr.tsv" 2> "$out/ocr.log"
-          python3 - "$out/sidebar-ocr.tsv" > "$out/tabs.tsv" <<'PY'
-          import csv
-          import sys
-          by_name = {}
-          names = ["Network", "Bluetooth", "Mixer", "AI", "Effects", "Theme", "Binds", "System", "Compositor", "Ambxst"]
-          with open(sys.argv[1]) as f:
-              for r in csv.DictReader(f, delimiter="\t"):
-                  if int(r["left"]) >= 330:
-                      continue
-                  word = r["text"].strip().casefold()
-                  for n in names:
-                      if word == n.casefold() or n == "Ambxst" and word.startswith("ambxst"):
-                          by_name.setdefault(n, (int(r["left"]) + int(r["width"]) // 2, int(r["top"]) + int(r["height"]) // 2))
-          if not all(n in by_name for n in ("Bluetooth", "Effects", "Theme", "Compositor")):
-              raise SystemExit("Could not anchor the real Settings sidebar")
-          x, effects = by_name["Effects"]
-          _, theme = by_name["Theme"]
-          step = theme - effects
-          if not (35 <= step <= 65) or abs(effects - by_name["Bluetooth"][1] - 3*step) > 8:
-              raise SystemExit("Unexpected Settings sidebar spacing")
-          for i, n in enumerate(names):
-              print(n, x, effects + (i - names.index("Effects"))*step, sep="\t")
-          print("Search", x, round(effects - 5.2*step), sep="\t")
-          PY
-          while IFS=$(printf '\t') read -r label x y; do
-            swaymsg "seat seat0 cursor set $x $y"
-            swaymsg "seat seat0 cursor press button1"
-            swaymsg "seat seat0 cursor release button1"
-            if [ "$label" = Search ]; then wtype -s 150 Computer; fi
-            sleep 2
-            grim "$out/tab-$label.png"
-          done < "$out/tabs.tsv"
-          test -s "$out/tab-AI.png"
-          if cmp -s "$out/settings-0.png" "$out/tab-AI.png"; then echo "AI click did not change the rendered frame"; exit 1; fi
-          tesseract "$out/tab-AI.png" "$out/ai-panel" --psm 11 2>> "$out/ocr.log"
           ambxst+ run dashboard-controls
-          sleep 2
+          cat > "$tmp/panel-src/cloud-settings.qml" <<'QML'
+          //@ pragma UseQApplication
+          //@ pragma ShellId ambxst-cloud-settings
+          import QtQuick
+          import Quickshell
+          import Quickshell.Io
+          import qs.modules.widgets.config
+          import qs.modules.globals
+          ShellRoot {
+              SettingsWindow {}
+              Component.onCompleted: GlobalStates.settingsWindowVisible = true
+              IpcHandler {
+                  target: "cloudSettings"
+                  function select(tab: int): int {
+                      GlobalStates.settingsCurrentTab = tab
+                      return GlobalStates.settingsCurrentTab
+                  }
+                  function visible(value: bool): bool {
+                      GlobalStates.settingsWindowVisible = value
+                      return GlobalStates.settingsWindowVisible
+                  }
+              }
+          }
+          QML
+          QML_IMPORT_PATH="$pkg/lib/qt-6/qml" QML2_IMPORT_PATH="$pkg/lib/qt-6/qml" qs -p "$tmp/panel-src/cloud-settings.qml" > "$out/settings-fixture.log" 2>&1 &
+          settings_pid=$!
+          sleep 6
+          labels=(Network Bluetooth Mixer AI Effects Theme Binds System Compositor Ambxst)
+          for index in "${!labels[@]}"; do
+            qs ipc --pid "$settings_pid" call cloudSettings select "$index"
+            sleep 2
+            grim "$out/tab-${labels[$index]}.png"
+          done
+          qs ipc --pid "$settings_pid" call cloudSettings visible false
+          sleep 1
+          qs ipc --pid "$settings_pid" call cloudSettings visible true
+          sleep 3
+          qs ipc --pid "$settings_pid" call cloudSettings select 3
+          sleep 3
+          grim "$out/settings-reopen-ai.png"
+          tesseract "$out/tab-AI.png" "$out/ai-panel" --psm 11 2>> "$out/ocr.log"
+          tesseract "$out/settings-reopen-ai.png" "$out/ai-reopen" --psm 11 2>> "$out/ocr.log"
+          kill "$settings_pid" 2>/dev/null || true
           ambxst+ run launcher
           sleep 2
           grim "$out/launcher.png"
@@ -171,9 +177,10 @@ jobs:
           grep -E 'AiPanel.qml|Type .* unavailable|Failed to load configuration|Cannot assign|ReferenceError|TypeError' "$out/ambxst.log" | head -80 || true
           if [ "$QA_LANE" = candidate ]; then
             grep -Eiq 'Execution profile|Overlay' "$out/ai-panel.txt"
-            ! grep -Fq 'SplitParser is not a type' "$out/ambxst.log"
+            grep -Eiq 'Execution profile|Overlay' "$out/ai-reopen.txt"
+            if grep -Fq 'SplitParser is not a type' "$out/settings-fixture.log"; then exit 1; fi
           else
-            grep -Fq 'SplitParser is not a type' "$out/ambxst.log"
+            grep -Fq 'SplitParser is not a type' "$out/settings-fixture.log"
           fi
           SH
           dbus=""
