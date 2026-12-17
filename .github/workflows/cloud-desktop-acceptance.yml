@@ -38,6 +38,8 @@ jobs:
           export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
           mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
+          mkdir -p "$XDG_CONFIG_HOME/ambxst+/config"
+          printf '%s\n' '{"shadowOpacity":0}' > "$XDG_CONFIG_HOME/ambxst+/config/theme.json"
           unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
           export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software
           printf 'output * mode 1920x1080\noutput * bg #162332 solid_color\nseat seat0 fallback true\n' > "$tmp/sway.conf"
@@ -66,7 +68,6 @@ jobs:
           sleep 5
           swaymsg -t get_tree > "$out/sway-tree.json"
           swaymsg '[title="^Ambxst.* Settings$"] focus'
-          swaymsg '[title="^Ambxst.* Settings$"] fullscreen enable'
           sleep 1
           grim "$out/settings-0.png"
           if cmp -s "$out/desktop.png" "$out/settings-0.png"; then echo "Settings did not draw a new frame"; exit 1; fi
